@@ -30,8 +30,12 @@ import anansi as A
 import engine as E
 import macros as MC
 import sources as S
+import updater as UP
 
 APP_NAME = "Anansi Reloaded"
+VERSION = "1.3.0"
+REPO = "silverrrsurferrr/Anansi-Reloaded"
+JUST_UPDATED = False      # set by app.py when this start follows a self-update
 BASE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
 DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "AnansiReloaded")
 OLD_DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "AnansiControl")
@@ -43,7 +47,7 @@ DEFAULT_SETTINGS = {"close_to_tray": True, "start_with_windows": False, "gamma":
                     "heatmap_background": False, "flash_warning_ok": False,
                     "notify_flash": False, "notify_color": "#ffffff", "notify_apps": {}, "notify_skip_fullscreen": True,
                     "night_shift": False, "night_start": 22, "night_end": 7, "night_dim": 35, "night_warm": 70,
-                    "macro_keys": {}, "macros_enabled": True}
+                    "macro_keys": {}, "macros_enabled": True, "auto_update": True}
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -480,6 +484,14 @@ class Service:
         self._tray_add()
         self._sync()
         threading.Thread(target=self._pipe_loop, daemon=True, name="pipe").start()
+        self.upd = UP.Updater(REPO, "Anansi-Reloaded.exe", VERSION)
+        UP.auto_loop(self.upd,
+                     wanted=lambda: self.store.data["settings"].get("auto_update", True),
+                     can_install_now=lambda: not self.ui_open and not self.macros.running() and not self.macros.learning,
+                     do_install=lambda: self._install_update(False),
+                     on_available=lambda v: self.notify(f"Version {v} is ready. Open Settings → Updates to install it."))
+        if JUST_UPDATED:
+            self.notify(f"Updated to version {VERSION}. Your profiles and settings are kept.")
         if open_ui:
             self.open_ui()
         user32.SetTimer(self.hwnd, TIMER_TRIM, 6000, None)
@@ -829,6 +841,7 @@ class Service:
             "rgb": e.current, "raw": [round(v) for v in raw], "pressed": list(self.keys.pressed), "leds": e.led_state, "locks": S.lock_states(),
             "fps": round(e.fps_real), "animating": e.animating,
             "macro": self._macro_frame(),
+            "update": {k: v for k, v in self.upd.state().items() if k != "notes"} if hasattr(self, "upd") else None,
             "connected": self.dev.connected, "bootloader": e.bootloader, "paused": e.paused_reason, "synapse": self._synapse(),
             "events": self.keys.since(seq), "seq": self.keys.seq, "wpm": round(self.keys.wpm()),
             "rollover": self.keys.max_rollover,
@@ -1032,6 +1045,31 @@ class Service:
             return self.rpc_get_state()
         except (OSError, ValueError) as e:
             return {"error": f"Couldn't import: {e}"}
+
+    # ---- updates
+    def _install_update(self, reopen):
+        """Runs off the UI thread. On success the new version starts and this one quits."""
+        if self.upd.install([] if reopen else ["--tray"]):
+            self._save_heat()
+            self._save()
+            self.call(self.quit)
+
+    def rpc_update_state(self):
+        return self.upd.state()
+
+    def rpc_check_update(self):
+        threading.Thread(target=self.upd.check, daemon=True).start()
+        return True
+
+    def rpc_install_update(self):
+        if self.upd.status in ("downloading", "installing"):
+            return False
+        threading.Thread(target=self._install_update, args=(True,), daemon=True).start()
+        return True
+
+    def rpc_open_release(self):
+        os.startfile(self.upd.page)
+        return True
 
     # ---- settings
     def rpc_set_setting(self, key, value):

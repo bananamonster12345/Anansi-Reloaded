@@ -227,6 +227,13 @@
               <div class="opt"><div class="k">Razer Synapse<small id="synstate">Synapse can overwrite lighting while it runs.</small></div><button class="btn sm" id="killsyn">Close Synapse</button></div>
               <div class="opt"><div class="k">Quit completely<small>Stops all effects and hands the keyboard back to its onboard lighting.</small></div><button class="btn sm danger" id="quit">Quit</button></div>
             </div>
+            <div class="card s6"><h2>Updates</h2>
+              <div class="opt"><div class="k">Anansi Reloaded <span class="upver" id="upver"></span><small id="upmsg">Checks GitHub for new versions.</small></div>
+                <div class="row"><button class="btn sm" id="upcheck">Check for updates</button><button class="btn sm primary" id="upgo" hidden>Update now</button></div></div>
+              <div class="upprog" id="upprog" hidden><i></i></div>
+              <div class="opt"><div class="k">Install updates automatically<small>Checks a few times a day and updates quietly while the window is closed. Profiles, macros and settings are kept.</small></div><label class="toggle"><input type="checkbox" data-set="auto_update"><span class="sw"></span></label></div>
+              <div class="opt"><div class="k">What's new<small>Release notes and downloads on GitHub</small></div><button class="btn sm ghost" id="uprel">Open</button></div>
+            </div>
             <div class="card s6"><h2>Night Shift</h2>
               <div class="opt"><div class="k">Dim and warm the lights at night<small>Every effect is gently dimmed and shifted away from blue late at night, with smooth 30-minute fades, so the keyboard stops glaring at bedtime.</small></div><label class="toggle"><input type="checkbox" data-set="night_shift"><span class="sw"></span></label></div>
               <div class="opt"><div class="k">From<small>Night starts</small></div><select class="selbox hrsel" id="nstart"></select></div>

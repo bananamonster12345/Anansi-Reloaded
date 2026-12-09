@@ -471,6 +471,35 @@ $$('[data-set]').forEach(i => i.onchange = async () => {
   const r = await api.set_setting(i.dataset.set, i.checked);
   if (r && r.error) { toast(r.error, 'err'); i.checked = !i.checked; } else S.settings[i.dataset.set] = i.checked;
 });
+/* ------------------------------------------------------------ updates */
+let upDismissed = null, upBusy = false;
+function drawUpdate(u) {
+  $('#upver').textContent = 'v' + u.current;
+  const busy = u.status === 'downloading' || u.status === 'installing';
+  const msg = {
+    idle: 'Checks GitHub for new versions.', checking: 'Checking…',
+    uptodate: 'You have the latest version.',
+    available: u.can_install ? `Version ${u.latest} is available.` : `Version ${u.latest} is available on GitHub.`,
+    downloading: `Downloading version ${u.latest}… ${Math.round(u.progress * 100)}%`,
+    installing: 'Installing… the app restarts in a moment.',
+    error: u.error || 'Something went wrong.'}[u.status];
+  $('#upmsg').textContent = msg;
+  $('#upmsg').classList.toggle('err', u.status === 'error');
+  $('#upgo').hidden = !(u.status === 'available' || (u.status === 'error' && u.latest && u.latest !== u.current)) || busy;
+  $('#upgo').textContent = u.can_install ? 'Update now' : 'Download';
+  $('#upcheck').disabled = busy || u.status === 'checking';
+  $('#upprog').hidden = !busy;
+  $('#upprog i').style.width = (busy ? Math.max(4, u.progress * 100) : 0) + '%';
+}
+async function installUpdate() {
+  const u = (await api.update_state());
+  if (!u.can_install) { api.open_release(); return; }
+  if (await api.install_update()) toast(`Updating to ${u.latest}…`, 'info', 4000);
+}
+$('#upcheck').onclick = () => api.check_update();
+$('#upgo').onclick = installUpdate;
+$('#uprel').onclick = () => api.open_release();
+
 segBind($('#fpsseg'), v => { api.set_setting('fps', +v); S.settings.fps = +v; });
 function paintIdle() { const v = +$('#idle').value; $('#idle').style.setProperty('--p', v / 60 * 100 + '%'); $('#idlev').textContent = v ? `After ${v} min` : 'Never'; }
 $('#idle').oninput = paintIdle;
@@ -528,10 +557,19 @@ async function tick() {
   }
   else if (!f.connected) { ban.innerHTML = '⚠ The Razer Anansi isn\'t connected. Plug it in and it will be picked up automatically.'; ban.classList.add('show'); }
   else if (f.synapse) { ban.innerHTML = '⚠ Razer Synapse is running and can overwrite your lighting. <button class="btn sm" id="bkill">Close Synapse</button>'; ban.classList.add('show'); $('#bkill').onclick = () => $('#killsyn').click(); }
+  else if (f.update && f.update.status === 'available' && f.update.can_install && upDismissed !== f.update.latest) {
+    if (!ban.querySelector('#bup')) {
+      ban.innerHTML = `⬆ <span>Version <b>${esc(f.update.latest)}</b> is available.</span><button class="btn sm primary" id="bup">Update now</button><button class="btn sm ghost" id="bupx">Later</button>`;
+      $('#bup').onclick = installUpdate;
+      $('#bupx').onclick = () => { upDismissed = f.update.latest; ban.classList.remove('show'); };
+    }
+    ban.classList.add('show');
+  }
   else if (f.paused) { ban.innerHTML = `● Lighting paused: ${esc(f.paused)}.`; ban.classList.add('show'); }
   else ban.classList.remove('show');
   if (f.toast) { toast(f.toast.text, 'info', 1800); }
   if (f.macro) MAC.frame(f.macro);
+  if (f.update) drawUpdate(f.update);
   if (S && f.active !== S.active) load(await api.get_state());
   // keys
   for (const [, kid, down] of f.events) {

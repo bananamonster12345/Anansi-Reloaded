@@ -47,6 +47,7 @@ def run_ui():
     REMOTE = ["get_state", "device_info", "frame", "heat", "reset_heat", "wants", "set_effect", "set_params",
               "set_brightness", "set_indicator", "set_custom_colors", "save_onboard", "identify", "raw_command", "open_updater", "macro_state", "learn_macro_key", "cancel_learn",
               "forget_macro_key", "set_macro", "test_macro", "stop_macros",
+              "update_state", "check_update", "install_update", "open_release",
               "read_onboard", "select_profile", "new_profile", "rename_profile", "delete_profile", "set_apps",
               "set_auto_switch", "set_setting", "close_synapse", "test_notify", "running_apps"]
 
@@ -139,10 +140,13 @@ def run_ui():
 
 
 def main():
+    import updater
+    updated = updater.startup(sys.argv)        # after a self-update: wait for the old version, tidy up
     if "--ui" in sys.argv:
         run_ui()
     else:
         import service
+        service.JUST_UPDATED = updated
         service.main(open_ui="--tray" not in sys.argv)
 
 

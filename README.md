@@ -22,6 +22,7 @@ The **Razer Anansi** MMO gaming keyboard was only ever supported by the old **Ra
 It's a single, portable `.exe`. Download it, double-click it, and your Anansi comes back to life. There's no installer, no account, no ads and no telemetry.
 
 - ⌨️ **Macro keys M1–M5 and thumb keys T1–T7:** click one in Key Lab or on the Macro Keys page to give it shortcuts, recorded macros, text, media keys, app launches, profile and lighting controls
+- 🔄 **Updates itself** from GitHub, checked against GitHub's checksum, with a button in Settings if you'd rather choose when
 - 🌈 **31 lighting effects**, from classic breathing and spectrum to strobe, fire, thunderstorm, ocean, lava lamp and synthwave
 - 🎵 **Music visualizer** that lights the keyboard to whatever your PC is playing (no microphone needed)
 - 🖥️ **Screen ambience** that matches the backlight to the colours on your monitor
@@ -140,6 +141,9 @@ Yes. Click the key in **Key Lab** (or pick it on the **Macro Keys** page), press
 **My Razer Anansi stopped working, its lights are off and Windows shows "Razer Bootloader". How do I fix it?**
 The keyboard is stuck in firmware-update mode. Unplugging won't clear it. Run Razer's official firmware updater, [Razer_Anansi_FirmwareUpdater_v1.02.exe](https://dl.razerzone.com/drivers/Anansi/win/Razer_Anansi_FirmwareUpdater_v1.02.exe), with the keyboard plugged in, and it will be back in about a minute. Anansi Reloaded spots this state, shows the fix, and links to the updater. The app can't cause it: its protocol layer refuses every command except reads and lighting commands, so device-mode and firmware commands never reach the keyboard.
 
+**How do I update Anansi Reloaded?**
+You don't have to. From version 1.3.0 the app checks its GitHub releases a few times a day and updates itself while its window is closed, keeping all your profiles and settings. You can also press **Check for updates** in **Settings → Updates**, or turn automatic installs off there. Every download is checked against the SHA-256 checksum GitHub publishes before it replaces anything. Older versions (before 1.3.0) need one manual download from the [Releases page](https://github.com/silverrrsurferrr/Anansi-Reloaded/releases/latest).
+
 **Does it work with other Razer keyboards (BlackWidow, Lycosa, Naga)?**
 It's made specifically for the Razer Anansi (USB ID 1532:010F). Other keyboards won't be detected.
 
@@ -170,6 +174,7 @@ python -m PyInstaller --noconfirm --windowed --onefile --name "Anansi Reloaded" 
 | `app.py` | Entry point and settings window process |
 | `service.py` | Background tray service: owns the keyboard, profiles, hotkeys, notifications |
 | `engine.py` | Lighting engine and all effects |
+| `updater.py` | Self-update from GitHub releases, verified by SHA-256 |
 | `macros.py` | Macro keys: learning, actions and playback |
 | `anansi.py` | USB HID protocol for the Razer Anansi, with its safety allowlist |
 | `sources.py` | Keyboard hook, audio capture, screen colour, CPU load |
