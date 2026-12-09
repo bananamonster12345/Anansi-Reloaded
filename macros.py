@@ -1,10 +1,18 @@
-"""Macro keys: remapping for the Anansi's M1-M5.
+"""Programmable keys: remapping for the Anansi's M1-M5 macro keys and T1-T7 thumb keys.
 
 The macro keys have no codes of their own. The keyboard sends whatever key is stored
 for each of them in its own memory (Synapse wrote = - 0 9 8 to the keyboard this was
 built on; another keyboard may send something else). So each macro key is learned:
 press it once and the app remembers which code it sends. From then on that code is
 intercepted in the keyboard hook and runs the action bound to it in the active profile.
+
+What a key sends is learned as one of three triggers:
+  "187:0"            a single key: swallowed and replaced by the action
+  "162:0+187:0"      modifiers plus a key: the key is swallowed while exactly those
+                     modifiers are held
+  "162:0+160:0"      modifiers only (how the thumb keys usually come set up): the
+                     modifiers pass through untouched and the action runs when they are
+                     tapped on their own, released quickly with no other key or click
 
 Learning only ever listens; nothing is written to the keyboard.
 
@@ -22,7 +30,29 @@ from sources import SELF_TAG
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
-MACRO_KEYS = ("M1", "M2", "M3", "M4", "M5")
+MACRO_KEYS = ("M1", "M2", "M3", "M4", "M5", "T1", "T2", "T3", "T4", "T5", "T6", "T7")
+MOD_VK = {160, 161, 162, 163, 164, 165, 91, 92}
+MASK_VK = {164, 165, 91, 92}       # Alt and Win open menus when tapped alone
+VK_MASK = 0xE8                     # unassigned key, sent to stop that happening
+TAP_MAX = 0.6                      # seconds: a modifier-only trigger must be a quick tap
+
+
+def parse_code(code):
+    """'162:0+187:0' -> (frozenset of modifier codes, key code or None)."""
+    mods, key = set(), None
+    for part in str(code).split("+"):
+        if not part:
+            continue
+        if int(part.split(":")[0]) in MOD_VK:
+            mods.add(part)
+        elif key is None:
+            key = part
+    return frozenset(mods), key
+
+
+def _mouse_clicked():
+    """True if a mouse button was pressed since the last call (Ctrl+click is not a tap)."""
+    return any(user32.GetAsyncKeyState(vk) & 0x8001 for vk in (1, 2, 4, 5, 6))
 INPUT_KEYBOARD = 1
 KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, KEYEVENTF_SCANCODE = 0x1, 0x2, 0x4, 0x8
 MEDIA = {"play": 0xB3, "next": 0xB0, "prev": 0xB1, "stop": 0xB2, "volup": 0xAF, "voldown": 0xAE, "mute": 0xAD}
@@ -145,7 +175,14 @@ class Macros:
 
     def __init__(self, on_app_action):
         self.on_app_action = on_app_action     # fn(kind, what) for profile and lighting actions
-        self.learned = {}          # key code "vk:ext" -> "M1"
+        self.learned = {}          # trigger code -> "M1"
+        self.note = None           # fn(name, down, t): show a fired key in the live views
+        self._keytrig = {}         # key code -> {frozenset(mods): name}
+        self._chords = {}          # frozenset(mods) -> name (modifier-only triggers)
+        self._mods = set()         # modifier codes held right now
+        self._tap = None           # modifier-only tap in progress: {"peak", "t", "clean"}
+        self._keyname = {}         # key code -> name it fired as, so its release matches
+        self._learn_mods = []
         self.binds = {}            # "M1" -> action
         self.enabled = True
         self.learning = None       # macro key waiting to be learned
@@ -161,6 +198,14 @@ class Macros:
     def configure(self, learned_by_name, binds, enabled=True):
         self.learned = {code: name for name, code in (learned_by_name or {}).items() if name in MACRO_KEYS and code}
         self.binds = {n: a for n, a in (binds or {}).items() if n in MACRO_KEYS and a}
+        keytrig, chords = {}, {}
+        for code, name in self.learned.items():
+            mods, key = parse_code(code)
+            if key:
+                keytrig.setdefault(key, {})[mods] = name
+            elif mods:
+                chords[mods] = name
+        self._keytrig, self._chords = keytrig, chords
         self.enabled = enabled
         for name in list(self._loops):
             if name not in self.binds:
@@ -175,37 +220,124 @@ class Macros:
     def learn(self, name):
         self.learning = name if name in MACRO_KEYS else None
         self._learn_t = time.time()
+        self._learn_mods = []
 
     # -------------------------------------------------------------- hook side
     def intercept(self, kid, down):
+        is_mod = int(kid.split(":")[0]) in MOD_VK
+        now = time.time()
+        if is_mod:
+            r = self._track_mods(kid, down, now)
+        elif down:
+            self._mods_used()
         if self.learning:
-            if time.time() - self._learn_t > 20:
+            if now - self._learn_t > 20:
                 self.learning = None
-            elif down:
-                name, self.learning = self.learning, None
-                self.learned = {c: n for c, n in self.learned.items() if n != name and c != kid}
-                self.learned[kid] = name
-                self.learned_event = (name, kid, time.time())
-                self._swallow_up.add(kid)
-                return name
+            elif self._learn(kid, down, is_mod, now):
+                return None if is_mod else self.learning_done
+        if is_mod:
+            return r
         if not down and kid in self._swallow_up:
             self._swallow_up.discard(kid)
-            return self.learned.get(kid, "M?")
-        name = self.learned.get(kid)
-        if not name or not self.enabled:
+            return self._keyname.pop(kid, None) or self.learned.get(kid, "M?")
+        if down:
+            trig = self._keytrig.get(kid)
+            if not trig:
+                return None
+            mods = frozenset(self._mods)
+            name = trig.get(mods) or trig.get(frozenset())
+            if not name and down:
+                return None
+            self._keyname[kid] = name
+        else:
+            name = self._keyname.get(kid)
+            if not name:
+                return None
+        if not self.enabled:
             return None
         act = self.binds.get(name)
         if not act:
+            if not down:
+                self._keyname.pop(kid, None)
             return None                         # unbound: the key works as it always did
         if down:
             if name in self._held:              # Windows auto-repeat while held
                 return name
             self._held.add(name)
-            self.fired = (name, time.time())
+            self.fired = (name, now)
         else:
             self._held.discard(name)
+            self._keyname.pop(kid, None)
         self._q.put((name, down, act))
         return name
+
+    # learning ------------------------------------------------------------
+    def _learn(self, kid, down, is_mod, now):
+        """Collect what a programmable key sends. True once learned."""
+        if down and is_mod:
+            if kid not in self._learn_mods:
+                self._learn_mods.append(kid)
+            return False
+        if down:                                 # a real key: modifiers so far + this key
+            code = "+".join(sorted(self._learn_mods) + [kid])
+        elif is_mod and self._learn_mods:        # modifiers only, now being released
+            code = "+".join(sorted(self._learn_mods))
+        else:
+            return False
+        name, self.learning = self.learning, None
+        self.learning_done = name
+        self.learned = {c: n for c, n in self.learned.items() if n != name and c != code}
+        self.learned[code] = name
+        self.configure({n: c for c, n in self.learned.items()}, self.binds, self.enabled)
+        self.learned_event = (name, code, now)
+        if not is_mod:
+            self._swallow_up.add(kid)
+            self._keyname[kid] = name
+        self._tap = None                         # the learning press itself never fires
+        return True
+
+    # modifier-only triggers ----------------------------------------------
+    def _mods_used(self):
+        if self._tap:
+            self._tap["clean"] = False
+
+    def _track_mods(self, kid, down, now):
+        """Follow Ctrl/Shift/Alt/Win. Returns a name only to swallow an Alt/Win release
+        (replayed with a mask key so it doesn't open a menu)."""
+        if down:
+            if kid in self._mods:
+                return None                     # auto-repeat
+            if not self._mods:
+                _mouse_clicked()                # reset the "clicked since" bits
+                self._tap = {"peak": set(), "t": now, "clean": bool(self._chords)}
+            self._mods.add(kid)
+            if self._tap:
+                self._tap["peak"] |= self._mods
+            return None
+        self._mods.discard(kid)
+        tap = self._tap
+        if not tap or not tap["clean"]:
+            if not self._mods:
+                self._tap = None
+            return None
+        peak = frozenset(tap["peak"])
+        name = self._chords.get(peak)
+        act = name and self.enabled and self.binds.get(name)
+        swallow = None
+        if act and int(kid.split(":")[0]) in MASK_VK:
+            vk, ext = int(kid.split(":")[0]), kid.endswith(":1")
+            send_keys([(VK_MASK, False, False), (VK_MASK, True, False), (vk, True, ext)])
+            swallow = name
+        if not self._mods:
+            self._tap = None
+            if act and now - tap["t"] <= TAP_MAX and not _mouse_clicked():
+                self.fired = (name, now)
+                if self.note:
+                    self.note(name, True, now)
+                    self.note(name, False, now)
+                self._q.put((name, True, act))
+                self._q.put((name, False, act))
+        return swallow
 
     # -------------------------------------------------------------- running
     def test(self, name):

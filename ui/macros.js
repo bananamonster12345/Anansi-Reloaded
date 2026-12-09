@@ -1,6 +1,8 @@
-/* Anansi Reloaded - Macro Keys page (M1-M5) */
+/* Anansi Reloaded - Macro Keys (M1-M5 macro keys, T1-T7 thumb keys): page, and the editor Key Lab borrows */
 const MAC = (() => {
-  const KEYS = ['M1', 'M2', 'M3', 'M4', 'M5'];
+  const MKEYS = ['M1', 'M2', 'M3', 'M4', 'M5'], TKEYS = ['T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
+  const KEYS = [...MKEYS, ...TKEYS];
+  const kname = k => (k[0] === 'T' ? 'Thumb key ' : 'Macro key ') + k;
   const TYPES = [
     ['none', 'Default', 'Works as it always has'], ['keys', 'Shortcut', 'A key or key combination'],
     ['macro', 'Macro', 'A recorded sequence'], ['text', 'Text', 'Types a phrase'],
@@ -36,10 +38,15 @@ const MAC = (() => {
     if (!ext && NUMNAV[vk] !== undefined && vk !== 12) return 'Num ' + NUMNAV[vk];
     return VKN[vk] || 'Key ' + vk;
   }
-  const codeName = code => { const [vk, ext] = code.split(':'); return vkName(+vk, ext === '1'); };
+  const MODORDER = [162, 163, 160, 161, 164, 165, 91, 92];
+  const parts = code => code.split('+').map(c => { const [vk, ext] = c.split(':'); return {vk: +vk, ext: ext === '1'}; })
+    .sort((a, b) => (MODS.has(b.vk) - MODS.has(a.vk)) || (MODORDER.indexOf(a.vk) - MODORDER.indexOf(b.vk)));
+  const codeName = code => parts(code).map(p => vkName(p.vk, p.ext)).join(' + ');
+  // modifiers only: the key runs its action when tapped (how the thumb keys come set up)
+  const isTap = code => !!code && parts(code).every(p => MODS.has(p.vk));
   const combo = keys => keys.map(k => vkName(k.vk, k.ext)).join(' + ');
 
-  let st = null, sel = 'M1', kb = null, learnT = 0, lastLearned = 0, lastFired = 0, saveT = null;
+  let st = null, sel = 'M1', kb = null, home = null, learnT = 0, lastLearned = 0, lastFired = 0, saveT = null;
   let rec = null;            // macro recording in progress
   const draft = {};          // per key: unsaved editor state per type
 
@@ -59,20 +66,38 @@ const MAC = (() => {
     return '';
   }
 
-  async function open() {
+  function init() {
     if (!kb) {
+      home = $('#macedit').parentElement;
       kb = KB.create($('#macstage'), {interactive: true, onKey: id => { if (KEYS.includes(id)) pick(id); }});
-      kb.svg.setAttribute('viewBox', '10 90 236 136');
+      kb.svg.setAttribute('viewBox', '10 88 280 172');
       kb.svg.classList.add('macsvg');
       $('#macon').onchange = async e => { await api.set_setting('macros_enabled', e.target.checked); refreshBadge(); toast(e.target.checked ? 'Macro keys on' : 'Macro keys off: every key types normally', 'info'); };
       $('#mtest').onclick = () => { api.test_macro(sel); toast(`Testing ${sel}`, 'info', 1200); };
       $('#mstop').onclick = () => api.stop_macros();
       $('#mprofl').onclick = e => { e.preventDefault(); go('prof'); };
     }
+  }
+
+  async function open() {
+    init();
+    if ($('#macedit').parentElement !== home) home.appendChild($('#macedit'));
     st = await api.macro_state();
     $('#macon').checked = st.enabled;
     draw();
   }
+
+  // Key Lab: show the editor for one key inside another panel
+  async function edit(id, host) {
+    init();
+    host.appendChild($('#macedit'));
+    st = await api.macro_state();
+    $('#macon').checked = st.enabled;
+    sel = id;
+    draw();
+  }
+  const shown = () => !!$('#macedit').offsetParent;
+  const isProg = id => KEYS.includes(id);
 
   function pick(id) {
     if (rec) stopRecording();
@@ -88,13 +113,14 @@ const MAC = (() => {
       kb.mark(k, 'tested', !!st.learned[k]);
       kb.mark(k, 'bound', !!st.binds[k]);
     }
-    $('#mlist').innerHTML = KEYS.map(k => {
+    const row = k => {
       const learned = st.learned[k], a = st.binds[k];
       return `<div class="mrow ${k === sel ? 'on' : ''}" data-k="${k}">
         <div class="mkey ${a ? 'bound' : ''}">${k}</div>
         <div class="mtxt"><b>${esc(summary(a))}</b><small>${learned ? 'Sends ' + esc(codeName(learned)) : 'Not set up yet'}</small></div>
         <i class="mdot ${!learned ? 'off' : a ? 'on' : ''}"></i></div>`;
-    }).join('');
+    };
+    $('#mlist').innerHTML = '<div class="mgrp">MACRO KEYS</div>' + MKEYS.map(row).join('') + '<div class="mgrp">THUMB KEYS</div>' + TKEYS.map(row).join('');
     $$('#mlist .mrow').forEach(r => r.onclick = () => pick(r.dataset.k));
     drawEditor();
     refreshBadge();
@@ -111,23 +137,26 @@ const MAC = (() => {
     const learning = learnT && performance.now() - learnT < 20000;
     if (learning) {
       box.innerHTML = `<div class="learn active"><div class="pulse"><span>${sel}</span></div>
-        <div><b>Press ${sel} on your keyboard now</b><small>Listening… the key press is caught here, so nothing gets typed.</small></div>
+        <div><b>Press ${sel} on your keyboard now</b><small>Listening… press it once and let go. Nothing gets typed.</small></div>
         <button class="btn sm ghost" id="lcancel">Cancel</button></div>`;
       $('#lcancel').onclick = cancelLearn;
       return;
     }
     if (!learned) {
       box.innerHTML = `<div class="learn"><div class="lico">?</div>
-        <div><b>Teach Anansi Reloaded this key</b><small>The macro keys don't have codes of their own: each sends whatever key is stored for it on the keyboard. Press it once so the app knows which one.</small></div>
+        <div><b>Teach Anansi Reloaded this key</b><small>The ${sel[0] === 'T' ? 'thumb' : 'macro'} keys don't have codes of their own: each sends whatever key is stored for it on the keyboard. Press ${sel} once so the app knows which one.</small></div>
         <button class="btn primary sm" id="lgo">Set up ${sel}</button></div>`;
       $('#lgo').onclick = startLearn;
       return;
     }
-    const id = KB.idOf(learned), clash = id && !/^[MT]\d$/.test(id);
+    const nm = esc(codeName(learned)), tap = isTap(learned), multi = learned.includes('+');
+    const id = !multi && KB.idOf(learned), clash = tap || multi || (id && !/^[MT]\d$/.test(id));
+    const why = tap
+      ? `That's the same signal as your real <b>${nm}</b>, so ${sel} runs its action when it's <b>tapped</b>: pressed and let go quickly, with no other key or click. A quick tap of your real ${nm} on its own does the same; holding it, or using it in shortcuts like Ctrl + C, works as normal.`
+      : `That's the same signal as your real <b>${nm}</b>${multi ? '' : ' key'}, so while ${sel} has an action, pressing ${multi ? 'that combination' : 'that key'} runs it too. The keyboard stores it this way (Razer Synapse can change it), and software can't tell the two apart. Keep these in a game profile so ${nm} works normally everywhere else.`;
     box.innerHTML = `<div class="learn done"><div class="lico ok">✓</div>
-      <div><b>${sel} sends <span class="kcap">${esc(codeName(learned))}</span></b><small>${clash
-        ? `That's the same signal as your real <b>${esc(codeName(learned))}</b> key, so while ${sel} has an action, that key runs it too. The keyboard stores it this way (it was set in Razer Synapse), and software can't tell the two apart. Keep macros in a game profile, so ${esc(codeName(learned))} types normally everywhere else.`
-        : 'Only the macro key sends this, so nothing else on your keyboard is affected.'}</small></div>
+      <div><b>${sel} sends <span class="kcap">${nm}</span></b><small>${clash ? why
+        : `Only ${sel} sends this, so nothing else on your keyboard is affected.`}</small></div>
       <div class="lbtns"><button class="btn sm" id="lre">Re-learn</button><button class="btn sm ghost" id="lforget">Forget</button></div></div>`;
     box.querySelector('.learn').classList.toggle('clash', !!clash);
     $('#lre').onclick = startLearn;
@@ -145,7 +174,7 @@ const MAC = (() => {
 
   function drawEditor() {
     $('#mbadge').textContent = sel;
-    $('#mname').textContent = 'Macro key ' + sel;
+    $('#mname').textContent = kname(sel);
     $('#msub').textContent = summary(st.binds[sel]);
     drawLearn();
     const a = st.binds[sel], type = (draft[sel] && draft[sel].type) || (a ? a.type : 'none');
@@ -216,7 +245,7 @@ const MAC = (() => {
   function edKeys(ed, a) {
     let keys = a ? a.keys.slice() : [], hold = a ? !!a.hold : false;
     ed.innerHTML = `<div class="capture" tabindex="0" id="acap"><span id="acapt">${keys.length ? esc(combo(keys)) : 'Click here, then press the keys'}</span><small id="acaps"></small></div>
-      <div class="opt flat"><div class="k">Hold while ${sel} is held<small>The key stays down for as long as you hold ${sel}. Best for games (move, sprint, push-to-talk).</small></div>
+      <div class="opt flat" ${isTap(st.learned[sel]) ? 'hidden' : ''}><div class="k">Hold while ${sel} is held<small>The key stays down for as long as you hold ${sel}. Best for games (move, sprint, push-to-talk).</small></div>
       <label class="toggle"><input type="checkbox" id="ahold" ${hold ? 'checked' : ''}><span class="sw"></span></label></div>`;
     const cap = $('#acap');
     let down = [], live = new Set();
@@ -247,13 +276,14 @@ const MAC = (() => {
 
   function edMacro(ed, a) {
     const m = a ? JSON.parse(JSON.stringify(a)) : {type: 'macro', steps: [], repeat: 'once', count: 1, timing: 'recorded', delay: 30};
+    if (m.repeat === 'held' && isTap(st.learned[sel])) m.repeat = 'once';
     ed.innerHTML = `<div class="recbar"><button class="btn sm rec" id="arec"><i></i><span>Record</span></button>
         <span class="recinfo" id="arecinfo">${m.steps.length ? `${m.steps.filter(s => !s.up).length} key presses` : 'Press Record, type the sequence, press Stop'}</span>
         <button class="btn sm ghost" id="aclear" ${m.steps.length ? '' : 'disabled'}>Clear</button></div>
       <div class="msteps" id="asteps"></div>
       <div class="mopts">
         <div><div class="mlbl">REPEAT</div><div class="seg sm" id="arep"><div class="thumb"></div>
-          <button data-v="once">Once</button><button data-v="held">While held</button><button data-v="toggle">Toggle on/off</button></div></div>
+          <button data-v="once">Once</button><button data-v="held" ${isTap(st.learned[sel]) ? 'hidden' : ''}>While held</button><button data-v="toggle">Toggle on/off</button></div></div>
         <div id="acountw"><div class="mlbl">TIMES</div><input class="num" id="acount" type="number" min="1" max="99" value="${m.count}"></div>
         <div><div class="mlbl">TIMING</div><select class="selbox" id="atiming">
           <option value="recorded">As recorded</option><option value="fixed">Fixed delay</option><option value="none">As fast as possible</option></select></div>
@@ -328,11 +358,11 @@ const MAC = (() => {
         learnT = 0;
         api.macro_state().then(s => {
           st = s;
-          if (page === 'mac') { draw(); toast(`${m.learned[0]} learned: it sends ${codeName(m.learned[1])}`, 'ok'); }
+          if (shown()) { draw(); toast(`${m.learned[0]} learned: it sends ${codeName(m.learned[1])}`, 'ok'); }
         });
       }
     }
-    if (learnT && !m.learning && page === 'mac' && performance.now() - learnT > 1500 && performance.now() - learnT < 20000) {
+    if (learnT && !m.learning && shown() && performance.now() - learnT > 1500 && performance.now() - learnT < 20000) {
       // the service stopped listening (e.g. it restarted): reflect that
       learnT = 0; drawLearn();
     }
@@ -346,5 +376,5 @@ const MAC = (() => {
     if (stopb) stopb.hidden = !(m.running && m.running.length);
   }
 
-  return {open, frame, vkName, summary};
+  return {open, edit, isProg, frame, vkName, summary, codeName};
 })();

@@ -4,7 +4,7 @@ let api, S = null, seq = 0, page = 'light', fxGroup = 'All';
 const PAGES = {
   light: ['Lighting', 'Live effects rendered in real time and streamed to your keyboard'],
   ind: ['Indicator LEDs', 'Two hidden light zones, unlocked'],
-  mac: ['Macro Keys', 'Give M1–M5 shortcuts, recorded macros, text, media and app launches'],
+  mac: ['Macro Keys', 'Give M1–M5 and the T1–T7 thumb keys shortcuts, macros, text, media and app launches'],
   lab: ['Key Lab', 'Key tester, rollover test, typing speed and a heatmap of how you type'],
   prof: ['Profiles', 'Lighting setups that switch by hand, by hotkey or by app'],
   dev: ['Device & Onboard', 'Firmware, onboard memory and the raw protocol'],
@@ -101,7 +101,7 @@ const kbThumb = KB.create($('#thumb'), {mini: true});
 const kbInd = KB.create($('#indstage'));
 kbInd.svg.setAttribute('viewBox', '470 56 136 38');
 let labSel = null;
-const kbLab = KB.create($('#labstage'), {interactive: true, onKey: id => showKey(id)});
+const kbLab = KB.create($('#labstage'), {interactive: true, onKey: id => { showKey(id); if (MAC.isProg(id)) assignKey(id); }});
 kbLab.svg.classList.add('interactive');
 const ALL_KB = [kbHero, kbThumb, kbInd, kbLab];
 
@@ -299,8 +299,20 @@ async function showKey(id) {
   if (!Object.keys(heatCounts).length) await loadHeat();
   $('#keyname').textContent = KB.NAMES[id] || id;
   const n = heatCounts[id] || 0;
-  $('#keyinfo').textContent = /^[MT]\d$/.test(id) ? 'Programmable key: sends what it is mapped to on the keyboard' : `${n.toLocaleString()} press${n === 1 ? '' : 'es'} recorded`;
+  const prog = MAC.isProg(id);
+  $('#keyinfo').textContent = prog ? 'Programmable key: give it a shortcut, macro, text, media key or app' : `${n.toLocaleString()} press${n === 1 ? '' : 'es'} recorded`;
+  $('#labassign').hidden = !prog;
+  $('#labassign').textContent = `Assign ${id}`;
 }
+// Key Lab: click a macro or thumb key to give it a function, right here
+function assignKey(id) {
+  MAC.edit(id, $('#kdslot'));
+  $('#kdrawer').classList.add('open');
+}
+function closeAssign() { $('#kdrawer').classList.toggle('open', false); }
+$('#labassign').onclick = () => labSel && assignKey(labSel);
+$('#kdclose').onclick = closeAssign;
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#kdrawer').classList.contains('open') && !e.target.closest('#acap')) closeAssign(); });
 const wpmHist = [];
 setInterval(() => {
   if (page !== 'lab' || !S) return;
@@ -469,6 +481,7 @@ $('#quit').onclick = () => api.quit();
 /* ------------------------------------------------------------ navigation */
 function go(p) {
   page = p;
+  closeAssign();
   $$('#nav button').forEach(b => b.classList.toggle('active', b.dataset.page === p));
   $$('.page').forEach(s => s.classList.toggle('active', s.id === 'page-' + p));
   const [t, d] = PAGES[p];
@@ -573,7 +586,7 @@ window.addEventListener('pywebviewready', boot);
 
 // In Key Lab every key is a test key: never let Space/Enter/arrows activate or scroll the UI.
 document.addEventListener('keydown', e => {
-  if (page === 'lab' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) &&
+  if (page === 'lab' && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) && !e.target.closest('#kdrawer') &&
       [' ', 'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End', 'Backspace'].includes(e.key)) e.preventDefault();
 }, true);
 document.addEventListener('mouseup', e => { const b = e.target.closest('button'); if (b) b.blur(); });

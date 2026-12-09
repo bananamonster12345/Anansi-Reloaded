@@ -156,9 +156,12 @@
               <div class="card stat2"><small>TYPING SPEED</small><b id="wpm">0</b><span>WPM · live</span><canvas id="wpmgraph" height="60"></canvas></div>
               <div class="card stat2"><small>KEYS TESTED</small><b id="tested">0</b><span id="testedof">of 104 keys</span><div class="prog"><i id="testedbar"></i></div></div>
               <div class="card stat2"><small>MAX ROLLOVER</small><b id="rollover">0</b><span>keys held at once</span></div>
-              <div class="card stat2"><small>KEY INFO</small><b id="keyname" class="kn">–</b><span id="keyinfo">Click a key or press one</span></div>
+              <div class="card stat2"><small>KEY INFO</small><b id="keyname" class="kn">–</b><span id="keyinfo">Click a key or press one</span>
+                <button class="btn sm primary labassign" id="labassign" hidden>Assign a function</button></div>
             </div>
           </div>
+          <aside class="kdrawer" id="kdrawer" aria-label="Key editor"><div class="kdtop"><small>ASSIGN A FUNCTION</small>
+            <button class="btn sm ghost" id="kdclose" title="Close (Esc)">✕ Close</button></div><div id="kdslot"></div></aside>
           <p class="labnote">Key Lab only watches keystrokes to draw them; nothing is recorded or sent anywhere. The heatmap stores press counts per key on this PC.</p>
         </section>
 

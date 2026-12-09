@@ -280,6 +280,7 @@ class Service:
         self.keys = S.KeyHook()
         self.macros = MC.Macros(self._macro_app_action)
         self.keys.interceptor = self.macros.intercept
+        self.macros.note = self.keys._note          # thumb-key taps light up in the live views
         self.keys.counts.update(self.store.data.get("heat", {}))
         self.engine = E.Engine(self.dev, self.keys)
         self.engine.on_bootloader = lambda: self.notify(
