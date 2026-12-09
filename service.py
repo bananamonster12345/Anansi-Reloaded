@@ -1,0 +1,984 @@
+"""Background service: owns the keyboard, runs the lighting engine, shows the
+tray icon and serves the control window over a named pipe.
+
+Built to cost next to nothing while it sits in the tray:
+  * no web engine: the control window is a separate process that only exists
+    while it is open (closing it frees all of its memory);
+  * event driven: one native thread sleeps in GetMessage (tray, hotkeys via
+    RegisterHotKey, PC lock via session notifications, app switching via a
+    foreground WinEvent); the engine sleeps on an event while nothing animates;
+  * the global keyboard hook is only installed while something needs it
+    (reactive effects, keypress indicators, or the open window);
+  * Windows efficiency mode (EcoQoS) for the process; the engine thread opts out
+    only while an effect is actually animating;
+  * memory is handed back to Windows after start-up and after the window closes.
+"""
+import collections
+import copy
+import ctypes
+import getpass
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import winreg
+from ctypes import wintypes as W
+
+import anansi as A
+import engine as E
+import sources as S
+
+APP_NAME = "Anansi Reloaded"
+BASE = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "AnansiReloaded")
+OLD_DATA_DIR = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "AnansiControl")
+DATA_FILE = os.path.join(DATA_DIR, "settings.json")
+PIPE = "\\\\.\\pipe\\AnansiReloaded-" + "".join(c for c in getpass.getuser() if c.isalnum())
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+DEFAULT_SETTINGS = {"close_to_tray": True, "start_with_windows": False, "gamma": True, "fps": 60,
+                    "off_when_locked": True, "idle_minutes": 0, "hotkeys": True,
+                    "heatmap_background": False, "flash_warning_ok": False,
+                    "notify_flash": False, "notify_color": "#ffffff", "notify_apps": {}, "notify_skip_fullscreen": True,
+                    "night_shift": False, "night_start": 22, "night_end": 7, "night_dim": 35, "night_warm": 70}
+
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+psapi = ctypes.WinDLL("psapi", use_last_error=True)
+wtsapi32 = ctypes.WinDLL("wtsapi32", use_last_error=True)
+
+LRESULT = ctypes.c_ssize_t
+WNDPROC = ctypes.WINFUNCTYPE(LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+WINEVENTPROC = ctypes.WINFUNCTYPE(None, W.HANDLE, W.DWORD, W.HWND, W.LONG, W.LONG, W.DWORD, W.DWORD)
+WM_NULL, WM_TIMER, WM_HOTKEY, WM_COMMAND = 0x0000, 0x0113, 0x0312, 0x0111
+WM_LBUTTONUP, WM_RBUTTONUP, WM_WTSSESSION_CHANGE = 0x0202, 0x0205, 0x02B1
+WM_APP = 0x8000
+WM_TRAY, WM_CALL = WM_APP + 1, WM_APP + 2
+NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
+NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_INFO = 0x1, 0x2, 0x4, 0x10
+MF_STRING, MF_POPUP, MF_SEPARATOR, MF_GRAYED, MF_CHECKED = 0x0, 0x10, 0x800, 0x1, 0x8
+TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
+MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x1, 0x2, 0x4000
+EVENT_SYSTEM_FOREGROUND = 0x0003
+TIMER_TRIM, TIMER_IDLE, TIMER_SAVE = 1, 2, 3
+HK_PREV, HK_NEXT, HK_LIGHTS = 1, 2, 3
+CMD_OPEN, CMD_QUIT, CMD_LIGHTS, CMD_PROFILE = 1, 2, 3, 100
+
+
+class WNDCLASSEXW(ctypes.Structure):
+    _fields_ = [("cbSize", W.UINT), ("style", W.UINT), ("lpfnWndProc", WNDPROC),
+                ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
+                ("hInstance", W.HINSTANCE), ("hIcon", W.HICON), ("hCursor", W.HANDLE),
+                ("hbrBackground", W.HBRUSH), ("lpszMenuName", W.LPCWSTR),
+                ("lpszClassName", W.LPCWSTR), ("hIconSm", W.HICON)]
+
+
+class NOTIFYICONDATAW(ctypes.Structure):
+    _fields_ = [("cbSize", W.DWORD), ("hWnd", W.HWND), ("uID", W.UINT), ("uFlags", W.UINT),
+                ("uCallbackMessage", W.UINT), ("hIcon", W.HICON), ("szTip", W.WCHAR * 128),
+                ("dwState", W.DWORD), ("dwStateMask", W.DWORD), ("szInfo", W.WCHAR * 256),
+                ("uVersion", W.UINT), ("szInfoTitle", W.WCHAR * 64), ("dwInfoFlags", W.DWORD),
+                ("guidItem", ctypes.c_byte * 16), ("hBalloonIcon", W.HICON)]
+
+
+class POWER_THROTTLING(ctypes.Structure):
+    _fields_ = [("Version", W.ULONG), ("ControlMask", W.ULONG), ("StateMask", W.ULONG)]
+
+
+class PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", W.DWORD), ("cntUsage", W.DWORD), ("th32ProcessID", W.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", W.DWORD), ("cntThreads", W.DWORD),
+                ("th32ParentProcessID", W.DWORD), ("pcPriClassBase", W.LONG), ("dwFlags", W.DWORD),
+                ("szExeFile", W.WCHAR * 260)]
+
+
+def _sig(fn, res, *args):
+    fn.restype, fn.argtypes = res, args
+
+
+_sig(user32.DefWindowProcW, LRESULT, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+_sig(user32.CreateWindowExW, W.HWND, W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, ctypes.c_int,
+     ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HWND, W.HMENU, W.HINSTANCE, W.LPVOID)
+_sig(user32.RegisterClassExW, W.ATOM, ctypes.POINTER(WNDCLASSEXW))
+_sig(user32.PostMessageW, W.BOOL, W.HWND, W.UINT, W.WPARAM, W.LPARAM)
+_sig(user32.SetTimer, ctypes.c_size_t, W.HWND, ctypes.c_size_t, W.UINT, W.LPVOID)
+_sig(user32.KillTimer, W.BOOL, W.HWND, ctypes.c_size_t)
+_sig(user32.RegisterHotKey, W.BOOL, W.HWND, ctypes.c_int, W.UINT, W.UINT)
+_sig(user32.UnregisterHotKey, W.BOOL, W.HWND, ctypes.c_int)
+_sig(user32.CreatePopupMenu, W.HMENU)
+_sig(user32.AppendMenuW, W.BOOL, W.HMENU, W.UINT, ctypes.c_size_t, W.LPCWSTR)
+_sig(user32.SetMenuDefaultItem, W.BOOL, W.HMENU, W.UINT, W.UINT)
+_sig(user32.TrackPopupMenu, W.BOOL, W.HMENU, W.UINT, ctypes.c_int, ctypes.c_int, ctypes.c_int, W.HWND, W.LPVOID)
+_sig(user32.DestroyMenu, W.BOOL, W.HMENU)
+_sig(user32.LoadImageW, W.HANDLE, W.HINSTANCE, W.LPCWSTR, W.UINT, ctypes.c_int, ctypes.c_int, W.UINT)
+_sig(user32.SetWinEventHook, W.HANDLE, W.DWORD, W.DWORD, W.HMODULE, WINEVENTPROC, W.DWORD, W.DWORD, W.DWORD)
+_sig(user32.UnhookWinEvent, W.BOOL, W.HANDLE)
+_sig(user32.FindWindowW, W.HWND, W.LPCWSTR, W.LPCWSTR)
+_sig(user32.ShowWindow, W.BOOL, W.HWND, ctypes.c_int)
+_sig(user32.SetForegroundWindow, W.BOOL, W.HWND)
+_sig(user32.DestroyWindow, W.BOOL, W.HWND)
+_sig(user32.GetWindowThreadProcessId, W.DWORD, W.HWND, ctypes.POINTER(W.DWORD))
+_sig(shell32.Shell_NotifyIconW, W.BOOL, W.DWORD, ctypes.POINTER(NOTIFYICONDATAW))
+_sig(kernel32.GetModuleHandleW, W.HMODULE, W.LPCWSTR)
+_sig(kernel32.OpenProcess, W.HANDLE, W.DWORD, W.BOOL, W.DWORD)
+_sig(kernel32.CloseHandle, W.BOOL, W.HANDLE)
+_sig(kernel32.QueryFullProcessImageNameW, W.BOOL, W.HANDLE, W.DWORD, W.LPWSTR, ctypes.POINTER(W.DWORD))
+_sig(kernel32.CreateMutexW, W.HANDLE, W.LPVOID, W.BOOL, W.LPCWSTR)
+_sig(kernel32.CreateToolhelp32Snapshot, W.HANDLE, W.DWORD, W.DWORD)
+_sig(kernel32.Process32FirstW, W.BOOL, W.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+_sig(kernel32.Process32NextW, W.BOOL, W.HANDLE, ctypes.POINTER(PROCESSENTRY32W))
+_sig(psapi.EmptyWorkingSet, W.BOOL, W.HANDLE)
+_sig(wtsapi32.WTSRegisterSessionNotification, W.BOOL, W.HWND, W.DWORD)
+_sig(user32.RegisterShellHookWindow, W.BOOL, W.HWND)
+_sig(user32.DeregisterShellHookWindow, W.BOOL, W.HWND)
+_sig(user32.GetForegroundWindow, W.HWND)
+_sig(user32.GetWindowRect, W.BOOL, W.HWND, ctypes.POINTER(W.RECT))
+_sig(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
+HINST = kernel32.GetModuleHandleW(None)
+SELF_EXE = os.path.basename(sys.executable).lower()      # this app's own process name, whatever the exe is called
+HSHELL_FLASH = 0x8006
+
+
+def trim_memory():
+    try:
+        psapi.EmptyWorkingSet(kernel32.GetCurrentProcess())
+    except Exception:
+        pass
+
+
+def efficiency_mode():
+    try:
+        st = POWER_THROTTLING(1, 1, 1)
+        kernel32.SetProcessInformation(kernel32.GetCurrentProcess(), 4, ctypes.byref(st), ctypes.sizeof(st))
+    except Exception:
+        pass
+
+
+def process_running(exe):
+    """Toolhelp snapshot: a few hundred microseconds, no child process."""
+    snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)
+    if not snap or snap == W.HANDLE(-1).value:
+        return False
+    try:
+        pe = PROCESSENTRY32W(dwSize=ctypes.sizeof(PROCESSENTRY32W))
+        ok = kernel32.Process32FirstW(snap, ctypes.byref(pe))
+        exe = exe.lower()
+        while ok:
+            if pe.szExeFile.lower() == exe:
+                return True
+            ok = kernel32.Process32NextW(snap, ctypes.byref(pe))
+    finally:
+        kernel32.CloseHandle(snap)
+    return False
+
+
+def exe_of(hwnd):
+    pid = W.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    h = kernel32.OpenProcess(0x1000, False, pid.value)
+    if not h:
+        return None
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        n = W.DWORD(1024)
+        if kernel32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+            return buf.value.rsplit("\\", 1)[-1].lower()
+    finally:
+        kernel32.CloseHandle(h)
+    return None
+
+
+# ---------------------------------------------------------------- settings store
+def default_profile(name="Default", effect="spectrum"):
+    return {"name": name, "effect": effect, "params": {}, "brightness": 100,
+            "indicators": {"macro": "caps", "game": "off"}, "apps": []}
+
+
+STARTER_PROFILES = {
+    "Default": default_profile("Default", "spectrum"),
+    "Gaming": {**default_profile("Gaming", "reactive"), "indicators": {"macro": "keys", "game": "on"},
+               "params": {"reactive": {"base": "#001a05", "flash": "#44d62c", "decay": 420, "mode": "fixed"}}},
+    "Music": {**default_profile("Music", "audio"), "indicators": {"macro": "beat", "game": "off"}},
+    "Movie": {**default_profile("Movie", "ambient"), "brightness": 70},
+}
+
+
+def migrate_old_install():
+    """Carry settings over from the app's earlier name, and replace its startup entry."""
+    old = os.path.join(OLD_DATA_DIR, "settings.json")
+    if not os.path.exists(DATA_FILE) and os.path.exists(old):
+        try:
+            import shutil
+            os.makedirs(DATA_DIR, exist_ok=True)
+            shutil.copy2(old, DATA_FILE)
+        except OSError:
+            pass
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, "Anansi Control Center")
+            return True                   # it was set: re-create it under the new name
+    except OSError:
+        return False
+
+
+class Store:
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.data = self._load()
+
+    def _load(self):
+        try:
+            with open(DATA_FILE, encoding="utf-8") as f:
+                d = json.load(f)
+            if d.get("profiles"):
+                for n, p in d["profiles"].items():
+                    base = default_profile(n)
+                    base.update(p)
+                    if base["effect"] not in E.EFFECTS:
+                        base["effect"] = "static"
+                    d["profiles"][n] = base
+                d["settings"] = {**DEFAULT_SETTINGS, **{k: v for k, v in d.get("settings", {}).items() if k in DEFAULT_SETTINGS}}
+                d.setdefault("heat", {})
+                d.setdefault("auto_switch", False)
+                d.setdefault("default_profile", next(iter(d["profiles"])))
+                if d.get("active") not in d["profiles"]:
+                    d["active"] = next(iter(d["profiles"]))
+                return d
+        except (OSError, ValueError):
+            pass
+        return {"active": "Default", "profiles": copy.deepcopy(STARTER_PROFILES), "auto_switch": False,
+                "default_profile": "Default", "settings": dict(DEFAULT_SETTINGS), "heat": {}}
+
+    def save(self):
+        with self.lock:
+            os.makedirs(DATA_DIR, exist_ok=True)
+            tmp = DATA_FILE + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, indent=1)
+            os.replace(tmp, DATA_FILE)
+
+    @property
+    def profile(self):
+        return self.data["profiles"][self.data["active"]]
+
+
+# ---------------------------------------------------------------- the service
+class Service:
+    def __init__(self):
+        had_startup = migrate_old_install()
+        self.store = Store()
+        if getattr(sys, "frozen", False) and (had_startup or self.store.data["settings"].get("start_with_windows")):
+            try:
+                self._set_startup(True)          # keep the startup entry pointing at this exe
+            except OSError:
+                pass
+        self.dev = A.Anansi()
+        self.keys = S.KeyHook()
+        self.keys.counts.update(self.store.data.get("heat", {}))
+        self.engine = E.Engine(self.dev, self.keys)
+        self.ui = None
+        self.ui_open = False
+        self.hwnd = None
+        self.lights_off = False
+        self.locked = False
+        self.toast = None
+        self._syn = (0, False)
+        self._nid = None
+        self._tip = None
+        self._calls = collections.deque()
+        self._proc = WNDPROC(self._wndproc)
+        self._winproc = WINEVENTPROC(self._on_foreground)
+        self._winevent = None
+        self._hotkeys = False
+        self._heat_dirty = False
+        self._shellmsg = user32.RegisterWindowMessageW("SHELLHOOK")
+        self._shellhook = False
+        self._flashed = {}
+        self._save_t = None
+        self.keys.listeners.append(lambda kid: setattr(self, "_heat_dirty", True))
+        self._apply_profile()
+
+    # -------------------------------------------------- plumbing
+    def call(self, fn, *args):
+        """Run fn on the native thread."""
+        self._calls.append((fn, args))
+        if self.hwnd:
+            user32.PostMessageW(self.hwnd, WM_CALL, 0, 0)
+
+    def _save(self):
+        self.store.save()
+
+    def _save_soon(self):
+        if self._save_t:
+            self._save_t.cancel()
+        self._save_t = threading.Timer(0.8, self._save)
+        self._save_t.daemon = True
+        self._save_t.start()
+
+    def _apply_profile(self):
+        p = self.store.profile
+        s = self.store.data["settings"]
+        eid = p["effect"]
+        self.engine.configure(effect=eid, params=p["params"].get(eid, {}), brightness=p["brightness"],
+                              indicators=p["indicators"], gamma=s["gamma"], fps=s["fps"])
+        self._sync_night()
+        self._sync_hook()
+        self._update_tip()
+
+    def _sync_night(self):
+        s = self.store.data["settings"]
+        self.engine.night = {"start": float(s["night_start"]), "end": float(s["night_end"]),
+                             "dim": float(s["night_dim"]), "warm": float(s["night_warm"])} if s.get("night_shift") else None
+        self.engine.wake()
+
+    def _sync_hook(self):
+        """Only keep the global keyboard hook while something actually uses keystrokes."""
+        need = self.engine.needs_keys() or self.ui_open or self.store.data["settings"].get("heatmap_background")
+        if need and not self.keys.running:
+            self.keys.start()
+        elif not need and self.keys.running:
+            self.keys.stop()
+            self._save_heat()
+
+    def _save_heat(self):
+        if self._heat_dirty:
+            self._heat_dirty = False
+            self.store.data["heat"] = dict(self.keys.counts)
+            self._save()
+
+    def _set_pause(self):
+        s = self.store.data["settings"]
+        reason = None
+        if self.lights_off:
+            reason = "Lights switched off (Ctrl+Alt+End)"
+        elif self.locked and s.get("off_when_locked"):
+            reason = "PC locked"
+        elif s.get("idle_minutes") and S.idle_seconds() > s["idle_minutes"] * 60:
+            reason = f"Idle for {s['idle_minutes']} min"
+        if reason != self.engine.paused_reason:
+            self.engine.paused_reason = reason
+            self.engine.wake()
+            self._update_tip()
+
+    # -------------------------------------------------- native window
+    def run(self, open_ui):
+        try:
+            user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except Exception:
+            pass
+        efficiency_mode()
+        wc = WNDCLASSEXW(cbSize=ctypes.sizeof(WNDCLASSEXW), lpfnWndProc=self._proc,
+                         hInstance=HINST, lpszClassName="AnansiReloaded.Service")
+        user32.RegisterClassExW(ctypes.byref(wc))
+        self.hwnd = user32.CreateWindowExW(0x80, "AnansiReloaded.Service", "Anansi Reloaded Service",
+                                           0x80000000, 0, 0, 0, 0, None, None, HINST, None)
+        wtsapi32.WTSRegisterSessionNotification(self.hwnd, 0)
+        self._tray_add()
+        self._sync()
+        threading.Thread(target=self._pipe_loop, daemon=True, name="pipe").start()
+        if open_ui:
+            self.open_ui()
+        user32.SetTimer(self.hwnd, TIMER_TRIM, 6000, None)
+        user32.SetTimer(self.hwnd, TIMER_SAVE, 300000, None)
+        msg = W.MSG()
+        while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
+
+    def _wndproc(self, hwnd, msg, wp, lp):
+        try:
+            if msg == WM_CALL:
+                while self._calls:
+                    fn, args = self._calls.popleft()
+                    fn(*args)
+                return 0
+            if msg == WM_TRAY:
+                if lp == WM_LBUTTONUP:
+                    self.open_ui()
+                elif lp == WM_RBUTTONUP:
+                    self._menu()
+                return 0
+            if msg == WM_HOTKEY:
+                self._hotkey(wp)
+                return 0
+            if msg == WM_WTSSESSION_CHANGE:
+                if wp in (7, 8):            # WTS_SESSION_LOCK / UNLOCK
+                    self.locked = wp == 7
+                    self._set_pause()
+                return 0
+            if msg == WM_TIMER:
+                if wp == TIMER_TRIM:
+                    user32.KillTimer(hwnd, TIMER_TRIM)
+                    trim_memory()
+                elif wp == TIMER_IDLE:
+                    self._set_pause()
+                elif wp == TIMER_SAVE:
+                    self._save_heat()
+                return 0
+            if msg == self._shellmsg and wp == HSHELL_FLASH:
+                self._on_flash(lp)
+                return 0
+            if msg == self._taskbar_msg():
+                self._tray_add()
+        except Exception:
+            pass
+        return user32.DefWindowProcW(hwnd, msg, wp, lp)
+
+    def _taskbar_msg(self):
+        if not hasattr(self, "_tbm"):
+            self._tbm = user32.RegisterWindowMessageW("TaskbarCreated")
+        return self._tbm
+
+    def _sync(self):
+        """Match hotkeys, foreground watching and the idle timer to the settings."""
+        s = self.store.data["settings"]
+        want_hk = bool(s.get("hotkeys"))
+        if want_hk and not self._hotkeys:
+            m = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT
+            user32.RegisterHotKey(self.hwnd, HK_PREV, m, 0x21)
+            user32.RegisterHotKey(self.hwnd, HK_NEXT, m, 0x22)
+            user32.RegisterHotKey(self.hwnd, HK_LIGHTS, m, 0x23)
+            self._hotkeys = True
+        elif not want_hk and self._hotkeys:
+            for i in (HK_PREV, HK_NEXT, HK_LIGHTS):
+                user32.UnregisterHotKey(self.hwnd, i)
+            self._hotkeys = False
+        want_fg = bool(self.store.data.get("auto_switch"))
+        if want_fg and not self._winevent:
+            self._winevent = user32.SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND,
+                                                    None, self._winproc, 0, 0, 0x2)   # OUTOFCONTEXT|SKIPOWNPROCESS
+        elif not want_fg and self._winevent:
+            user32.UnhookWinEvent(self._winevent)
+            self._winevent = None
+        want_sh = bool(s.get("notify_flash"))
+        if want_sh != self._shellhook:
+            (user32.RegisterShellHookWindow if want_sh else user32.DeregisterShellHookWindow)(self.hwnd)
+            self._shellhook = want_sh
+        self._sync_night()
+        if s.get("idle_minutes"):
+            user32.SetTimer(self.hwnd, TIMER_IDLE, 5000, None)
+        else:
+            user32.KillTimer(self.hwnd, TIMER_IDLE)
+        self._set_pause()
+        self._sync_hook()
+
+    def _hotkey(self, hk):
+        names = list(self.store.data["profiles"])
+        if hk in (HK_PREV, HK_NEXT):
+            i = names.index(self.store.data["active"])
+            self.select_profile(names[(i + (1 if hk == HK_NEXT else -1)) % len(names)])
+            self._toast(f"Profile: {self.store.data['active']}")
+        elif hk == HK_LIGHTS:
+            self.lights_off = not self.lights_off
+            self._set_pause()
+            self._toast("Lights off" if self.lights_off else "Lights on")
+
+    def _fullscreen_app(self):
+        fg = user32.GetForegroundWindow()
+        if not fg:
+            return False
+        r = W.RECT()
+        user32.GetWindowRect(fg, ctypes.byref(r))
+        return (r.right - r.left) >= user32.GetSystemMetrics(0) and (r.bottom - r.top) >= user32.GetSystemMetrics(1)
+
+    def _on_flash(self, hwnd):
+        """A window asked for attention (taskbar flash): new message, call, game invite..."""
+        s = self.store.data["settings"]
+        if self.engine.paused_reason or not hwnd:
+            return
+        if hwnd == user32.GetForegroundWindow():
+            return
+        now = time.time()
+        if now - self._flashed.get(hwnd, 0) < 8:      # apps re-flash repeatedly; one pulse per 8 s
+            return
+        self._flashed = {h: t for h, t in self._flashed.items() if now - t < 60}
+        self._flashed[hwnd] = now
+        exe = exe_of(hwnd) or ""
+        if exe in (SELF_EXE, "anansi reloaded.exe", "anansi-reloaded.exe", "anansi control center.exe", "python.exe", "pythonw.exe"):
+            return
+        apps = s.get("notify_apps") or {}
+        col = apps.get(exe) or s.get("notify_color") or "#ffffff"
+        if col == "off":
+            return
+        if s.get("notify_skip_fullscreen") and self._fullscreen_app():
+            return
+        self.engine.flash(E.hex2rgb(col), 1.8, "pulse")
+        self.toast = {"t": now, "text": f"{exe or 'An app'} wants your attention"}
+
+    def _toast(self, text):
+        self.toast = {"t": time.time(), "text": text}
+        if not self.ui_open:
+            self.notify(text)
+
+    def _on_foreground(self, hook, event, hwnd, obj, child, thread, ms):
+        exe = exe_of(hwnd)
+        if not exe or exe in (SELF_EXE, "anansi reloaded.exe", "anansi-reloaded.exe", "anansi control center.exe", "python.exe", "pythonw.exe", "explorer.exe"):
+            return
+        prof = self.store.data["profiles"]
+        match = next((n for n, p in prof.items() if exe in p.get("apps", [])), None)
+        target = match or self.store.data.get("default_profile")
+        if target in prof and target != self.store.data["active"]:
+            self.store.data["active"] = target
+            self._apply_profile()
+            self._save_soon()
+            self.toast = {"t": time.time(), "text": f"Switched to {target}" + (f" for {exe}" if match else "")}
+
+    # -------------------------------------------------- tray
+    def _tray_add(self):
+        n = NOTIFYICONDATAW(cbSize=ctypes.sizeof(NOTIFYICONDATAW), hWnd=self.hwnd, uID=1,
+                            uFlags=NIF_MESSAGE | NIF_ICON | NIF_TIP, uCallbackMessage=WM_TRAY)
+        cx = user32.GetSystemMetrics(49)
+        n.hIcon = user32.LoadImageW(None, os.path.join(BASE, "icon.ico"), 1, cx, cx, 0x10)
+        n.szTip = APP_NAME
+        self._nid, self._tip = n, None
+        shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(n))
+        self._update_tip()
+
+    def _update_tip(self):
+        if not self._nid:
+            return
+        eff = E.EFFECTS[self.engine.effect]["name"]
+        tip = f"{APP_NAME}\n{self.store.data['active']} · {eff}"
+        if self.engine.paused_reason:
+            tip += " (paused)"
+        if tip != self._tip:
+            self._tip = tip
+            self._nid.uFlags = NIF_TIP
+            self._nid.szTip = tip[:127]
+            shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(self._nid))
+
+    def notify(self, text, title=APP_NAME):
+        if not self._nid:
+            return
+        self._nid.uFlags = NIF_INFO
+        self._nid.szInfoTitle = title[:63]
+        self._nid.szInfo = text[:255]
+        self._nid.dwInfoFlags = 0x1 | 0x10      # NIIF_INFO | NIIF_NOSOUND
+        shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(self._nid))
+
+    def _menu(self):
+        d = self.store.data
+        names = list(d["profiles"])
+        m, sub = user32.CreatePopupMenu(), user32.CreatePopupMenu()
+        for i, nme in enumerate(names):
+            user32.AppendMenuW(sub, MF_STRING | (MF_CHECKED if nme == d["active"] else 0), CMD_PROFILE + i, nme)
+        eff = E.EFFECTS[self.engine.effect]["name"]
+        user32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, f"Razer Anansi · {eff}")
+        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(m, MF_STRING, CMD_OPEN, "Open Anansi Reloaded")
+        user32.SetMenuDefaultItem(m, CMD_OPEN, 0)
+        user32.AppendMenuW(m, MF_POPUP, sub, "Profile")
+        user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if self.lights_off else 0), CMD_LIGHTS, "Lights off\tCtrl+Alt+End")
+        user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
+        user32.AppendMenuW(m, MF_STRING, CMD_QUIT, "Quit")
+        pt = W.POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        user32.SetForegroundWindow(self.hwnd)
+        cmd = user32.TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, self.hwnd, None)
+        user32.PostMessageW(self.hwnd, WM_NULL, 0, 0)
+        user32.DestroyMenu(m)
+        if cmd == CMD_OPEN:
+            self.open_ui()
+        elif cmd == CMD_QUIT:
+            self.quit()
+        elif cmd == CMD_LIGHTS:
+            self.lights_off = not self.lights_off
+            self._set_pause()
+        elif cmd >= CMD_PROFILE and cmd - CMD_PROFILE < len(names):
+            self.select_profile(names[cmd - CMD_PROFILE])
+
+    # -------------------------------------------------- control window process
+    def open_ui(self):
+        if self.ui and self.ui.poll() is None:
+            hwnd = user32.FindWindowW(None, APP_NAME)
+            if hwnd:
+                user32.ShowWindow(hwnd, 9)
+                user32.SetForegroundWindow(hwnd)
+            return
+        if getattr(sys, "frozen", False):
+            cmd = [sys.executable, "--ui"]
+        else:
+            cmd = [sys.executable, os.path.join(BASE, "app.py"), "--ui"]
+        user32.AllowSetForegroundWindow(-1)
+        self.ui = subprocess.Popen(cmd, creationflags=0x08000000, close_fds=True)
+        self.ui_open = True
+        self._sync_hook()
+        threading.Thread(target=self._wait_ui, args=(self.ui,), daemon=True).start()
+
+    def _wait_ui(self, proc):
+        proc.wait()                       # blocks without using CPU
+        self.call(self._ui_closed)
+
+    def _ui_closed(self):
+        if self.ui and self.ui.poll() is None:
+            return
+        self.ui_open = False
+        self._sync_hook()
+        self._save_heat()
+        user32.SetTimer(self.hwnd, TIMER_TRIM, 1500, None)
+
+    def quit(self):
+        self._save_heat()
+        self._save()
+        self.engine.stop()
+        time.sleep(0.05)
+        self.engine.restore_onboard()
+        self.keys.stop()
+        if self.ui and self.ui.poll() is None:
+            try:
+                self.ui.terminate()
+            except Exception:
+                pass
+        if self._nid:
+            shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(self._nid))
+            self._nid = None
+        user32.DestroyWindow(self.hwnd)
+        user32.PostQuitMessage(0)
+
+    # -------------------------------------------------- pipe (one persistent connection per window)
+    def _pipe_loop(self):
+        from multiprocessing.connection import Listener
+        lst = Listener(PIPE)
+        while True:
+            try:
+                c = lst.accept()
+            except Exception:
+                time.sleep(0.2)
+                continue
+            threading.Thread(target=self._serve, args=(c,), daemon=True, name="client").start()
+
+    def _serve(self, c):
+        try:
+            while True:
+                m = json.loads(c.recv_bytes())
+                name, args = m.get("m"), m.get("a", [])
+                fn = getattr(self, "rpc_" + str(name), None)
+                try:
+                    reply = {"r": fn(*args)} if fn else {"e": f"unknown call {name}"}
+                except Exception as e:
+                    reply = {"e": f"{type(e).__name__}: {e}"}
+                c.send_bytes(json.dumps(reply).encode())
+        except (EOFError, OSError, ValueError):
+            pass
+        finally:
+            c.close()
+
+    # ================================================== calls from the window
+    def rpc_open(self):
+        self.call(self.open_ui)
+        return True
+
+    def rpc_quit(self):
+        self.call(self.quit)
+        return True
+
+    def rpc_get_state(self):
+        d = self.store.data
+        return {
+            "effects": E.EFFECTS, "groups": E.GROUPS, "indicator_modes": E.INDICATOR_MODES,
+            "profiles": list(d["profiles"]), "active": d["active"], "profile": d["profiles"][d["active"]],
+            "summaries": {n: {"effect": p["effect"], "apps": p.get("apps", []), "brightness": p["brightness"]}
+                          for n, p in d["profiles"].items()},
+            "auto_switch": d.get("auto_switch", False), "default_profile": d.get("default_profile"),
+            "settings": d["settings"], "custom_colors": d.get("custom_colors", []), "device": self.rpc_device_info(),
+        }
+
+    def rpc_device_info(self):
+        sn = self.dev.serial
+        return {"connected": self.dev.connected, "firmware": self.dev.firmware,
+                "serial": (sn[:4] + "••••" + sn[-3:]) if sn else None,
+                "path": "USB 1532:010F · interface 2", "writes": self.dev.writes, "errors": self.dev.errors,
+                "log": self.dev.log[-12:], "hook": self.keys.running, "animating": self.engine.animating}
+
+    def _synapse(self):
+        t, v = self._syn
+        if time.time() - t > 5:
+            v = process_running("RzSynapse.exe")
+            self._syn = (time.time(), v)
+        return v
+
+    def rpc_frame(self, seq=0):
+        e = self.engine
+        a = e.audio
+        raw = e.raw
+        if e.effect.startswith("hw_") and not e.paused_reason:
+            raw = e.render(time.perf_counter() - e._t0, 0)       # preview of the firmware animation
+        toast = self.toast if self.toast and time.time() - self.toast["t"] < 0.6 else None
+        return {
+            "rgb": e.current, "raw": [round(v) for v in raw], "pressed": list(self.keys.pressed), "leds": e.led_state, "locks": S.lock_states(),
+            "fps": round(e.fps_real), "animating": e.animating,
+            "connected": self.dev.connected, "paused": e.paused_reason, "synapse": self._synapse(),
+            "events": self.keys.since(seq), "seq": self.keys.seq, "wpm": round(self.keys.wpm()),
+            "rollover": self.keys.max_rollover,
+            "audio": {"ok": a.ok, "err": a.error, "level": a.level, "beat": a.beat, "bands": a.bands},
+            "writes": self.dev.writes, "toast": toast, "status": e.fx_status, "active": self.store.data["active"], "effect": e.effect,
+        }
+
+    def rpc_heat(self):
+        return dict(self.keys.counts)
+
+    def rpc_reset_heat(self):
+        self.keys.counts.clear()
+        self.keys.max_rollover = 0
+        self.store.data["heat"] = {}
+        self._save()
+        return True
+
+    def rpc_wants(self, what):
+        if what == "audio":
+            self.engine.audio.want()
+        return True
+
+    # ---- lighting
+    def rpc_set_effect(self, eid, params=None):
+        if eid not in E.EFFECTS:
+            return False
+        p = self.store.profile
+        p["effect"] = eid
+        if params is not None:
+            p["params"][eid] = params
+        self.engine.configure(effect=eid, params=p["params"].get(eid, {}))
+        self.call(self._sync_hook)
+        self.call(self._update_tip)
+        self._save_soon()
+        return {**E.defaults(eid), **p["params"].get(eid, {})}
+
+    def rpc_set_params(self, params):
+        p = self.store.profile
+        p["params"][p["effect"]] = params
+        self.engine.configure(params=params)
+        self._save_soon()
+        return True
+
+    def rpc_set_brightness(self, v):
+        self.store.profile["brightness"] = float(v)
+        self.engine.configure(brightness=v)
+        self._save_soon()
+        return True
+
+    def rpc_set_indicator(self, name, mode):
+        self.store.profile["indicators"][name] = mode
+        self.engine.configure(indicators={name: mode})
+        self.call(self._sync_hook)
+        self._save_soon()
+        return True
+
+    def rpc_set_custom_colors(self, cols):
+        self.store.data["custom_colors"] = cols[:12]
+        self._save_soon()
+        return True
+
+    def rpc_save_onboard(self, mode, color, brightness):
+        try:
+            self.dev.write_onboard(mode, E.hex2rgb(color), brightness * 2.55)
+            self.engine.resync()
+            return {"ok": True}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def rpc_test_notify(self, color=None):
+        self.engine.flash(E.hex2rgb(color or self.store.data["settings"].get("notify_color") or "#ffffff"), 1.8, "pulse")
+        return True
+
+    def rpc_running_apps(self):
+        """Apps with visible windows right now, for picking notification colours."""
+        found = set()
+        EnumProc = ctypes.WINFUNCTYPE(W.BOOL, W.HWND, W.LPARAM)
+
+        def cb(h, _):
+            if user32.IsWindowVisible(h) and user32.GetWindowTextLengthW(h) > 0:
+                e = exe_of(h)
+                if e:
+                    found.add(e)
+            return True
+        user32.EnumWindows(EnumProc(cb), 0)
+        found -= {SELF_EXE, "anansi reloaded.exe", "anansi-reloaded.exe", "anansi control center.exe", "python.exe", "pythonw.exe", "explorer.exe", "textinputhost.exe",
+                  "applicationframehost.exe", "systemsettings.exe"}
+        return sorted(found)
+
+    def rpc_identify(self):
+        self.engine.flash((255, 255, 255), 1.4)
+        return True
+
+    def rpc_raw_command(self, cls, cmd, args, size=None):
+        try:
+            args = [int(x, 16) if isinstance(x, str) else int(x) for x in args][:80]
+            return self.dev.raw(int(cls), int(cmd), args, size)
+        except Exception as e:
+            return {"status": "error", "error": str(e)}
+
+    def rpc_read_onboard(self):
+        try:
+            st = self.dev.read_state(A.LED_BACKLIGHT, A.VARSTORE)
+            st["rgb"] = "#%02x%02x%02x" % tuple(st.get("rgb", (0, 0, 0)))
+            return st
+        except Exception as e:
+            return {"error": str(e)}
+
+    # ---- profiles
+    def select_profile(self, name):
+        if name in self.store.data["profiles"]:
+            self.store.data["active"] = name
+            self._apply_profile()
+            self._save_soon()
+
+    def rpc_select_profile(self, name):
+        self.call(self.select_profile, name)
+        self.store.data["active"] = name if name in self.store.data["profiles"] else self.store.data["active"]
+        return self.rpc_get_state()
+
+    def rpc_new_profile(self, name, copy_current=True):
+        name = (name or "").strip()[:32]
+        prof = self.store.data["profiles"]
+        if not name or name in prof:
+            return {"error": "Choose a unique name."}
+        p = copy.deepcopy(self.store.profile) if copy_current else default_profile(name)
+        p["name"], p["apps"] = name, []
+        prof[name] = p
+        self.call(self.select_profile, name)
+        self.store.data["active"] = name
+        return self.rpc_get_state()
+
+    def rpc_rename_profile(self, old, new):
+        new = (new or "").strip()[:32]
+        prof = self.store.data["profiles"]
+        if not new or new in prof or old not in prof:
+            return {"error": "Choose a unique name."}
+        self.store.data["profiles"] = {(new if k == old else k): v for k, v in prof.items()}
+        self.store.data["profiles"][new]["name"] = new
+        for key in ("active", "default_profile"):
+            if self.store.data.get(key) == old:
+                self.store.data[key] = new
+        self._save()
+        return self.rpc_get_state()
+
+    def rpc_delete_profile(self, name):
+        prof = self.store.data["profiles"]
+        if len(prof) <= 1 or name not in prof:
+            return {"error": "You need at least one profile."}
+        del prof[name]
+        if self.store.data.get("default_profile") == name:
+            self.store.data["default_profile"] = next(iter(prof))
+        if self.store.data["active"] == name:
+            self.store.data["active"] = next(iter(prof))
+            self.call(self._apply_profile)
+        self._save()
+        return self.rpc_get_state()
+
+    def rpc_set_apps(self, name, apps):
+        if name in self.store.data["profiles"]:
+            self.store.data["profiles"][name]["apps"] = sorted({a.lower() for a in apps if a})[:40]
+            self._save()
+        return self.rpc_get_state()
+
+    def rpc_set_auto_switch(self, on, default_profile=None):
+        self.store.data["auto_switch"] = bool(on)
+        if default_profile in self.store.data["profiles"]:
+            self.store.data["default_profile"] = default_profile
+        self._save()
+        self.call(self._sync)
+        return True
+
+    def rpc_export_profile_to(self, path):
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(self.store.profile, f, indent=2)
+        return True
+
+    def rpc_import_profile_from(self, path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                p = json.load(f)
+            base = (p.get("name") or "Imported")[:28]
+            name, i = base, 2
+            while name in self.store.data["profiles"]:
+                name, i = f"{base} {i}", i + 1
+            q = default_profile(name)
+            q.update({k: p[k] for k in ("effect", "params", "brightness", "indicators") if k in p})
+            if q["effect"] not in E.EFFECTS:
+                q["effect"] = "static"
+            q["name"] = name
+            self.store.data["profiles"][name] = q
+            self.call(self.select_profile, name)
+            self.store.data["active"] = name
+            return self.rpc_get_state()
+        except (OSError, ValueError) as e:
+            return {"error": f"Couldn't import: {e}"}
+
+    # ---- settings
+    def rpc_set_setting(self, key, value):
+        sets = self.store.data["settings"]
+        if key not in DEFAULT_SETTINGS:
+            return False
+        if key == "start_with_windows":
+            try:
+                self._set_startup(bool(value))
+            except OSError as e:
+                return {"error": f"Couldn't change startup: {e}"}
+        sets[key] = value
+        if key == "notify_apps":
+            value = {str(k).lower(): str(v) for k, v in dict(value).items()}
+        if key in ("night_start", "night_end", "night_dim", "night_warm"):
+            value = float(value)
+        if key in ("gamma", "fps"):
+            self.engine.configure(**{key: value})
+        self._save()
+        self.call(self._sync)
+        return True
+
+    def _set_startup(self, on):
+        if getattr(sys, "frozen", False):
+            cmd = f'"{sys.executable}" --tray'
+        else:
+            pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+            cmd = f'"{pyw}" "{os.path.join(BASE, "app.py")}" --tray'
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            if on:
+                winreg.SetValueEx(k, APP_NAME, 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(k, APP_NAME)
+                except FileNotFoundError:
+                    pass
+
+    def rpc_close_synapse(self):
+        subprocess.run(["taskkill", "/IM", "RzSynapse.exe", "/F"], capture_output=True, creationflags=0x08000000)
+        time.sleep(0.8)
+        self._syn = (0, False)
+        self.engine.resync()
+        return not self._synapse()
+
+
+def send(msg, timeout=1.5):
+    """One-shot request (used by a second launch to open the existing window)."""
+    from multiprocessing.connection import Client
+    try:
+        c = Client(PIPE)
+    except OSError:
+        return None
+    try:
+        c.send_bytes(json.dumps(msg).encode())
+        if c.poll(timeout):
+            return json.loads(c.recv_bytes())
+    except (OSError, EOFError, ValueError):
+        pass
+    finally:
+        c.close()
+    return None
+
+
+def main(open_ui=True):
+    kernel32.CreateMutexW(None, False, "Local\\AnansiReloaded.Service")
+    if ctypes.get_last_error() == 183:            # already running: just open its window
+        for _ in range(20):
+            if send({"m": "open" if open_ui else "device_info"}) is not None:
+                return
+            time.sleep(0.25)
+        return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AnansiReloaded")
+    except Exception:
+        pass
+    Service().run(open_ui)
+    os._exit(0)

@@ -1,0 +1,4 @@
+pywebview>=6.2
+hidapi>=0.16
+numpy>=2.0
+soundcard>=0.4.6

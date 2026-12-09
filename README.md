@@ -1,0 +1,159 @@
+<div align="center">
+
+# Anansi Reloaded
+### The software your Razer Anansi keyboard deserves
+
+**31 lighting effects · Strobe · Music visualizer · Macro & gaming LEDs · Per-app profiles: in one fast, free app for Windows 10 and 11.**
+
+[![Download for Windows](https://img.shields.io/badge/Download-Windows%20.exe-44d62c?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/silverrrsurferrr/Anansi-Reloaded/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/silverrrsurferrr/Anansi-Reloaded?style=for-the-badge&color=4d8dff)](https://github.com/silverrrsurferrr/Anansi-Reloaded/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/silverrrsurferrr/Anansi-Reloaded/total?style=for-the-badge&color=ff4dff)](https://github.com/silverrrsurferrr/Anansi-Reloaded/releases)
+
+![Anansi Reloaded: live lighting preview of the Razer Anansi keyboard with the Lava Lamp effect](docs/lighting.png)
+
+</div>
+
+---
+
+## Bring your Razer Anansi into the modern era
+
+The **Razer Anansi** MMO gaming keyboard was only ever supported by the old **Razer Synapse 2**, which is no longer developed and only offered a few basic lighting options. **Anansi Reloaded** replaces it with a modern app that unlocks lighting the keyboard was never given before.
+
+It's a single, portable `.exe`. Download it, double-click it, and your Anansi comes back to life. There's no installer, no account, no ads and no telemetry.
+
+- 🌈 **31 lighting effects**, from classic breathing and spectrum to strobe, fire, thunderstorm, ocean, lava lamp and synthwave
+- 🎵 **Music visualizer** that lights the keyboard to whatever your PC is playing (no microphone needed)
+- 🖥️ **Screen ambience** that matches the backlight to the colours on your monitor
+- 🔴🟢 **Control the macro (red) and gaming (green) LEDs:** Caps Lock, Num Lock, music beat, CPU load, keypress flash and more
+- 🔔 **Notification flash:** the keyboard pulses when Discord, Teams or any app wants your attention
+- 🎮 **Per-game profiles** that switch automatically when you open a game or app
+- 🧩 **Hidden onboard modes:** hardware breathing and blink modes that Synapse never exposed, saved on the keyboard
+- 🪶 **Near-zero background use:** the tray service uses about 0% CPU and a few MB of RAM
+
+> The top-down picture of your Anansi in the app lights up live with exactly what the keyboard is showing.
+
+---
+
+## Features
+
+### Lighting effects
+![All 31 lighting effects for the Razer Anansi](docs/effects.png)
+
+Every effect has its own controls (colours, palettes, speed and more), and changes apply to the keyboard instantly.
+
+| Group | Effects |
+| --- | --- |
+| **Classic** | Static, Breathing (any colours, any speed), Spectrum (your speed and saturation), Colour Cycle (your own palette), Lights Off |
+| **Dynamic** | Strobe (up to 30 flashes per second), Emergency lights, Fire, Thunderstorm, Heartbeat, Aurora, Morse Beacon (blinks any message), Synthwave, Cyber Glitch |
+| **Nature** | Lava Lamp, Ocean Swell, Candlelight (real flame temperature in Kelvin), Fireflies, Nebula |
+| **Reactive** | Reactive (flash on every keypress), Typing Heat (colour follows your typing speed), Audio Visualizer, Chromesthesia (the pitch of the music sets the colour), Screen Ambience, System Load (CPU meter) |
+| **Wellbeing** | Breathing Coach (guided box, 4-7-8 and coherent breathing), Focus Timer (a Pomodoro timer on your keyboard) |
+| **Onboard** | Static, Spectrum, Breathing and Blink, saved on the keyboard itself, so they keep working without the app or on another PC |
+
+### Macro and gaming LEDs
+The Anansi's red **macro LED** and green **gaming LED** can each show something useful: Caps Lock, Num Lock or Scroll Lock, slow blink, keypress flash, music beat, CPU over 80%, fast typing, follow the backlight, or let the effect drive them (Breathing Coach shows green for in and red for out).
+
+### Profiles and automatic switching
+- Create as many profiles as you like (Default, Gaming, Music, Movie…)
+- **Link a profile to an app:** it switches the moment that game or app comes to the front, then switches back
+- **Global hotkeys:** <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>PgUp</kbd> / <kbd>PgDn</kbd> changes profile, <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>End</kbd> turns the lights off
+- Export and import profiles to share them
+
+### Key Lab
+- **Key tester** for every key, including M1 to M5 and the T1 to T7 thumb keys
+- **N-key rollover test**, live **typing speed (WPM)** and a **heatmap** of the keys you use most
+
+### Night Shift and Notification Flash
+![Settings: Night Shift and Notification Flash](docs/settings.png)
+
+- **Night Shift:** dims and warms every effect at night, with smooth 30-minute fades
+- **Notification Flash:** a new message, incoming call, game invite or finished download makes the keyboard pulse over your current effect. Give each app its own colour, and it skips full-screen games and video.
+- **Lights off when the PC is locked** or after a chosen idle time
+
+### Built to be light
+- The settings window only exists while it's open. Close it and only a tiny native tray service keeps your lighting running.
+- Effects that don't move put the engine to sleep, and only changed frames are sent to the keyboard.
+- The service runs in Windows **efficiency mode**, and the keyboard hook is only active when an effect needs keystrokes.
+- 30, 60 or 120 fps animation, with perceptual (gamma) correction for smooth fades
+
+---
+
+## Download and install
+
+1. Go to **[Releases](https://github.com/silverrrsurferrr/Anansi-Reloaded/releases/latest)** and download **`Anansi-Reloaded.exe`**.
+2. Plug in your Razer Anansi and double-click the exe.
+3. Pick an effect. Changes apply live: there's no Apply button.
+
+**Requirements:** Windows 10 or 11 (64-bit) and a Razer Anansi keyboard (USB). The WebView2 runtime is built into Windows 11 and most Windows 10 PCs.
+
+> **"Windows protected your PC"?** The exe isn't code-signed yet, so SmartScreen may warn you the first time. Click **More info → Run anyway**. The full source code is in this repository if you'd rather check it or build it yourself.
+
+> **Tip:** close Razer Synapse before using this app so the two don't fight over the lighting. The app warns you if Synapse is running and can close it for you.
+
+---
+
+## FAQ
+
+**Is there Razer Anansi software for Windows 10 or Windows 11?**
+Yes, this one. Anansi Reloaded is a modern replacement for Razer Synapse 2 on the Anansi, and it runs on Windows 10 and 11.
+
+**Where can I download a Razer Anansi driver?**
+The Anansi works as a normal keyboard with the driver built into Windows. Anansi Reloaded adds the lighting control, LED control and profiles that Synapse used to provide.
+
+**How do I change the backlight colour on the Razer Anansi?**
+Open the app → **Lighting** → **Static** → pick a colour. Or choose any of the 31 effects.
+
+**Can the Razer Anansi do strobe, breathing or rainbow lighting?**
+Yes. Strobe, Breathing, Spectrum (rainbow), Colour Cycle and many more are on the **Lighting** page. Breathing and Blink can also be saved on the keyboard itself under **Onboard**.
+
+**Can the Anansi's lights react to music?**
+Yes. **Audio Visualizer** and **Chromesthesia** listen to whatever your PC is playing, with no microphone needed.
+
+**Does my lighting stay when the app is closed?**
+Close the window and the tray service keeps every effect running. Quit completely and the keyboard goes back to its **onboard** lighting, which you can set on the **Device & Onboard** page.
+
+**Can I remap the M1 to M5 macro keys?**
+Not yet. This version is about lighting, LEDs and profiles. Key Lab detects the macro and thumb keys.
+
+**Does it work with other Razer keyboards (BlackWidow, Lycosa, Naga)?**
+It's made specifically for the Razer Anansi (USB ID 1532:010F). Other keyboards won't be detected.
+
+---
+
+## Build from source
+
+```powershell
+git clone https://github.com/silverrrsurferrr/Anansi-Reloaded.git
+cd Anansi-Reloaded
+pip install -r requirements.txt
+python app.py            # open the app
+python app.py --tray     # start in the tray only
+```
+
+Build the single-file exe:
+
+```powershell
+pip install pyinstaller
+python -m PyInstaller --noconfirm --windowed --onefile --name "Anansi Reloaded" --icon icon.ico --add-data "ui;ui" --add-data "icon.ico;." --collect-data soundcard --exclude-module tkinter --exclude-module PIL --exclude-module pystray app.py
+```
+
+<details>
+<summary>Project layout</summary>
+
+| File | Purpose |
+| --- | --- |
+| `app.py` | Entry point and settings window process |
+| `service.py` | Background tray service: owns the keyboard, profiles, hotkeys, notifications |
+| `engine.py` | Lighting engine and all effects |
+| `anansi.py` | USB HID protocol for the Razer Anansi |
+| `sources.py` | Keyboard hook, audio capture, screen colour, CPU load |
+| `winframe.py` | Window resizing and snapping |
+| `ui/` | Interface (HTML / CSS / JS), including the top-down keyboard art |
+
+</details>
+
+---
+
+<sub>Anansi Reloaded is an independent, unofficial project and is not affiliated with or endorsed by Razer Inc. Razer, Anansi and Synapse are trademarks of Razer Inc. Product names are used only to identify compatible hardware.</sub>
+
+<sub>Keywords: Razer Anansi software, Razer Anansi driver, Razer Anansi Windows 10, Razer Anansi Windows 11, Razer Anansi lighting, Razer Anansi backlight colour, Razer Anansi Synapse alternative, Razer Synapse 2 replacement, Anansi MMO keyboard, Razer Anansi RGB, Razer Anansi strobe, Razer Anansi breathing effect, Razer Anansi macro LED, keyboard music visualizer, RGB keyboard software Windows.</sub>

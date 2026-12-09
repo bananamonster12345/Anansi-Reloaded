@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Anansi Reloaded</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="cinematic.css">
+<link rel="stylesheet" href="anansi.css">
+</head>
+<body>
+<div class="fx"><i class="a1"></i><i class="a2"></i><i class="a3"></i><div class="grid"></div><div class="livewash"></div></div>
+<div class="intro"><div class="mark"><div class="ring"></div><div class="name"><b>ANANSI</b> CONTROL</div><div class="bar"><i></i></div></div></div>
+<div class="app">
+  <header class="titlebar">
+    <div class="brand" data-drag><div class="logo"></div><span><b>Anansi</b> Reloaded</span></div>
+    <div class="drag" data-drag></div>
+    <div class="livechip" id="livechip" data-drag><i></i><span id="livetxt">LIVE</span></div>
+    <button class="winbtn" id="wmin" title="Minimize"><svg width="10" height="10"><path d="M0 5h10" stroke="currentColor"/></svg></button>
+    <button class="winbtn" id="wmax" title="Maximize"><svg class="i-max" width="10" height="10"><rect x=".5" y=".5" width="9" height="9" fill="none" stroke="currentColor"/></svg><svg class="i-rest" width="10" height="10"><path d="M2.5 2.5V.5h7v7h-2M.5 2.5h7v7h-7z" fill="none" stroke="currentColor"/></svg></button>
+    <button class="winbtn close" id="wclose" title="Close"><svg width="10" height="10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"/></svg></button>
+  </header>
+
+  <div class="body">
+    <aside class="side">
+      <div class="device">
+        <div class="thumb" id="thumb"></div>
+        <h3>Razer Anansi</h3>
+        <div class="sub" id="devsub">Looking for keyboard…</div>
+        <div class="pills">
+          <span class="pill"><i class="dot" id="cdot"></i><span id="ctext">Offline</span></span>
+          <span class="pill"><span class="swatch" id="curswatch"></span><span id="curhex">#000000</span></span>
+        </div>
+      </div>
+      <nav id="nav">
+        <div class="navh">LIGHTING</div>
+        <button data-page="light" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3a6 6 0 0 0-3.5 10.9V17h7v-3.1A6 6 0 0 0 12 3z"/><path d="M9.5 21h5"/></svg>Lighting</button>
+        <button data-page="ind"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="7" cy="12" r="2.5"/><circle cx="17" cy="12" r="2.5"/><path d="M3 12h1.5M9.5 12h5M19.5 12H21"/></svg>Indicator LEDs</button>
+        <div class="navh">TOOLS</div>
+        <button data-page="lab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></svg>Key Lab</button>
+        <div class="navh">SYSTEM</div>
+        <button data-page="prof"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>Profiles</button>
+        <button data-page="dev"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>Device &amp; Onboard</button>
+        <button data-page="set"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>Settings</button>
+      </nav>
+      <div class="foot">Changes apply live: no Apply button.<br><span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">PgUp/PgDn</span> profiles<br><span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">End</span> lights on/off</div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <div><h1 id="ptitle">Lighting</h1><div class="desc" id="pdesc"></div></div>
+        <div class="spacer"></div>
+        <div class="profsel">
+          <button class="profbtn" id="profbtn"><div><small>PROFILE</small><span id="profname">Default</span></div>
+            <svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 4l4 4 4-4" stroke="currentColor" fill="none" stroke-width="1.6"/></svg></button>
+          <div class="menu" id="profmenu"></div>
+        </div>
+        <button class="btn primary" id="identify"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg>Flash keyboard</button>
+      </div>
+
+      <div class="content">
+        <div class="banner" id="banner"></div>
+
+        <!-- LIGHTING -->
+        <section class="page active" id="page-light">
+          <div class="stagecard" id="stagecard">
+            <div class="kbstage" id="kbstage"></div>
+            <div class="stagehud">
+              <div class="hudl">
+                <div class="nowfx"><small>NOW PLAYING</small><b id="nowname">Static</b></div>
+              </div>
+              <div class="hudr">
+                <div class="brite">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+                  <input type="range" id="bright" min="0" max="100" step="1">
+                  <span id="brightv">100%</span>
+                </div>
+              </div>
+            </div>
+            <div class="audiobar" id="audiobar"></div>
+          </div>
+          <div class="lightgrid">
+            <div class="card fxlib">
+              <div class="row between"><h2>Effects <span class="tag" id="fxcount">31</span></h2></div>
+              <div class="seg sm tabs" id="fxtabs"><div class="thumb"></div></div>
+              <div class="tiles" id="tiles"></div>
+            </div>
+            <div class="card fxpanel" id="fxpanel">
+              <div class="fxhead"><div class="fxicon" id="fxicon"></div><div><h2 id="fxname">Static</h2><p class="hint" id="fxdesc"></p></div></div>
+              <div class="livestrip"><i></i><span>LIVE OUTPUT</span></div>
+              <div class="fxwarn" id="fxwarn"></div>
+              <div class="controls" id="controls"></div>
+              <div class="fxfoot">
+                <button class="btn sm ghost" id="fxreset">Reset to defaults</button>
+                <span class="spacer"></span>
+                <span class="fxmeta" id="fxmeta"></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- INDICATORS -->
+        <section class="page" id="page-ind">
+          <div class="grid">
+            <div class="card">
+              <h2>Status lights <span class="tag">HIDDEN ZONES</span></h2>
+              <p class="hint">The Anansi has two extra LEDs that Synapse only ever used for gaming mode and macro recording. Here they are yours: link them to lock keys, music beats, typing, CPU load and more.</p>
+              <div class="indstage" id="indstage"></div>
+            </div>
+            <div class="card s6" id="ind-game-card"><h2><i class="ledico green"></i>Gaming mode LED <span class="tag">GREEN</span></h2>
+              <p class="hint">The green light next to the lock-key indicators.</p><div class="modes" id="ind-game"></div></div>
+            <div class="card s6" id="ind-macro-card"><h2><i class="ledico red"></i>Macro LED <span class="tag">RED</span></h2>
+              <p class="hint">The red light at the far right of the indicator strip.</p><div class="modes" id="ind-macro"></div></div>
+          </div>
+        </section>
+
+        <!-- KEY LAB -->
+        <section class="page" id="page-lab">
+          <div class="labgrid">
+            <div class="stagecard lab">
+              <div class="kbstage" id="labstage"></div>
+              <div class="stagehud">
+                <div class="hudl"><div class="seg sm" id="labmode"><div class="thumb"></div>
+                  <button data-v="test" class="on">Key tester</button><button data-v="heat">Heatmap</button></div></div>
+                <div class="hudr"><button class="btn sm" id="labreset">Reset</button></div>
+              </div>
+            </div>
+            <div class="labstats">
+              <div class="card stat2"><small>TYPING SPEED</small><b id="wpm">0</b><span>WPM · live</span><canvas id="wpmgraph" height="60"></canvas></div>
+              <div class="card stat2"><small>KEYS TESTED</small><b id="tested">0</b><span id="testedof">of 104 keys</span><div class="prog"><i id="testedbar"></i></div></div>
+              <div class="card stat2"><small>MAX ROLLOVER</small><b id="rollover">0</b><span>keys held at once</span></div>
+              <div class="card stat2"><small>KEY INFO</small><b id="keyname" class="kn">–</b><span id="keyinfo">Click a key or press one</span></div>
+            </div>
+          </div>
+          <p class="labnote">Key Lab only watches keystrokes to draw them; nothing is recorded or sent anywhere. The heatmap stores press counts per key on this PC.</p>
+        </section>
+
+        <!-- PROFILES -->
+        <section class="page" id="page-prof">
+          <div class="grid">
+            <div class="card">
+              <div class="row between"><h2>Profiles</h2>
+                <div class="row"><button class="btn sm" id="pimport">Import</button><button class="btn sm" id="pexport">Export current</button><button class="btn sm primary" id="pnew">+ New profile</button></div></div>
+              <p class="hint">Each profile keeps its own effect, settings for every effect, brightness and status-light setup.</p>
+              <div class="plist" id="plist"></div>
+            </div>
+            <div class="card">
+              <div class="row between"><h2>Switch automatically</h2><label class="toggle"><input type="checkbox" id="autosw"><span class="sw"></span>Follow the app in front</label></div>
+              <p class="hint">Link apps or games to a profile (on its card). When that app comes to the front its profile loads instantly; otherwise the fallback below is used.</p>
+              <div class="row"><span class="desc">Fallback profile</span><select class="selbox" id="fallback"></select></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- DEVICE -->
+        <section class="page" id="page-dev">
+          <div class="grid">
+            <div class="card s6"><h2>Razer Anansi</h2><p class="hint">Read live from the keyboard.</p><div class="kvs" id="devkv"></div></div>
+            <div class="card s6"><h2>Saved on the keyboard <span class="tag">ONBOARD</span></h2>
+              <p class="hint">What the Anansi shows with this app closed or on another PC. Pick a firmware mode and save it to the keyboard's memory.</p>
+              <div class="onb">
+                <div class="seg sm" id="onbmode"><div class="thumb"></div>
+                  <button data-v="static" class="on">Static</button><button data-v="breathing">Breathing</button><button data-v="spectrum">Spectrum</button><button data-v="blink">Blink</button></div>
+                <div class="row onbrow"><span class="desc">Colour</span><span id="onbcolor"></span><span class="spacer"></span><span class="desc">Brightness</span><input type="range" id="onbbright" min="5" max="100" value="100" style="width:160px"><span class="v" id="onbbrightv">100%</span></div>
+                <div class="row"><button class="btn primary" id="onbsave">Save to keyboard</button><span class="desc" id="onbnow"></span></div>
+              </div>
+            </div>
+            <div class="card s8"><h2>Protocol console <span class="tag">ADVANCED</span></h2>
+              <p class="hint">Send raw Razer protocol commands to the keyboard and see its reply. Class <b>03</b> is lighting: <span class="kbd">03 01 · 00 05 FF 00 00</span> sets the backlight red (store 00 = RAM only, safe to experiment).</p>
+              <div class="console">
+                <input class="num hex" id="ccls" value="03" maxlength="2" title="Command class">
+                <input class="num hex" id="ccmd" value="81" maxlength="2" title="Command id">
+                <input class="txt mono" id="cargs" value="01 05" placeholder="args in hex, e.g. 01 05">
+                <button class="btn" id="csend">Send</button>
+              </div>
+              <div class="clog" id="clog"></div>
+            </div>
+            <div class="card s4"><h2>Activity</h2><div id="devlog" class="devlog"></div></div>
+          </div>
+        </section>
+
+        <!-- SETTINGS -->
+        <section class="page" id="page-set">
+          <div class="grid">
+            <div class="card s6"><h2>Lighting engine</h2>
+              <div class="opt"><div class="k">Frame rate<small>How often effects are recalculated and sent. Only changed frames are sent, so static scenes cost nothing.</small></div></div>
+              <div class="seg sm" id="fpsseg"><div class="thumb"></div><button data-v="30">30 fps</button><button data-v="60">60 fps</button><button data-v="120">120 fps</button></div>
+              <div class="opt"><div class="k">Smooth fades<small>Perceptual (gamma) correction so fades look even to the eye instead of jumping at the bright end.</small></div><label class="toggle"><input type="checkbox" data-set="gamma"><span class="sw"></span></label></div>
+              <div class="opt"><div class="k">Lights off when PC is locked<small>Turns the keyboard dark on Win + L and back on when you sign in.</small></div><label class="toggle"><input type="checkbox" data-set="off_when_locked"><span class="sw"></span></label></div>
+              <div class="opt col"><div class="row between"><div class="k">Lights off when idle</div><span class="v" id="idlev">Never</span></div><input type="range" id="idle" min="0" max="60" step="1"></div>
+            </div>
+            <div class="card s6"><h2>App</h2>
+              <div class="opt"><div class="k">Close to tray<small>Effects keep running from the tray when the window is closed.</small></div><label class="toggle"><input type="checkbox" data-set="close_to_tray"><span class="sw"></span></label></div>
+              <div class="opt"><div class="k">Start with Windows<small>Starts quietly in the tray so your lighting is back as soon as you sign in.</small></div><label class="toggle"><input type="checkbox" data-set="start_with_windows"><span class="sw"></span></label></div>
+              <div class="opt"><div class="k">Global hotkeys<small><span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">PgUp</span>/<span class="kbd">PgDn</span> switches profile, <span class="kbd">Ctrl</span>+<span class="kbd">Alt</span>+<span class="kbd">End</span> turns the lights off.</small></div><label class="toggle"><input type="checkbox" data-set="hotkeys"><span class="sw"></span></label></div>
+              <div class="opt"><div class="k">Razer Synapse<small id="synstate">Synapse can overwrite lighting while it runs.</small></div><button class="btn sm" id="killsyn">Close Synapse</button></div>
+              <div class="opt"><div class="k">Quit completely<small>Stops all effects and hands the keyboard back to its onboard lighting.</small></div><button class="btn sm danger" id="quit">Quit</button></div>
+            </div>
+            <div class="card s6"><h2>Night Shift</h2>
+              <div class="opt"><div class="k">Dim and warm the lights at night<small>Every effect is gently dimmed and shifted away from blue late at night, with smooth 30-minute fades, so the keyboard stops glaring at bedtime.</small></div><label class="toggle"><input type="checkbox" data-set="night_shift"><span class="sw"></span></label></div>
+              <div class="opt"><div class="k">From<small>Night starts</small></div><select class="selbox hrsel" id="nstart"></select></div>
+              <div class="opt"><div class="k">Until<small>Back to normal</small></div><select class="selbox hrsel" id="nend"></select></div>
+              <div class="opt col"><div class="row between"><div class="k">Night brightness</div><span class="v" id="ndimv"></span></div><input type="range" id="ndim" min="0" max="100" step="1"></div>
+              <div class="opt col"><div class="row between"><div class="k">Warmth</div><span class="v" id="nwarmv"></span></div><input type="range" id="nwarm" min="0" max="100" step="1"></div>
+            </div>
+            <div class="card s6"><h2>Notification Flash</h2>
+              <div class="opt"><div class="k">Pulse the keyboard when an app wants you<small>When an app's taskbar button flashes (a new message, an incoming call, a game invite or a finished download), the keyboard pulses three times over your current effect. It reacts instantly and uses no CPU while waiting.</small></div><label class="toggle"><input type="checkbox" data-set="notify_flash"><span class="sw"></span></label></div>
+              <div class="opt"><div class="k">Not during full-screen games or video</div><label class="toggle"><input type="checkbox" data-set="notify_skip_fullscreen"><span class="sw"></span></label></div>
+              <div class="opt"><div class="k">Default colour</div><div class="row"><button class="cbtn" id="ncolor" data-picker><i></i><span></span></button><button class="btn sm" id="ntest">Test</button></div></div>
+              <div class="opt col"><div class="k">Colour per app<small>Give your chat apps, launchers or work tools their own colour, so you can tell who is calling without looking.</small></div>
+                <div class="row"><select class="selbox" id="naddsel"><option value="">Add an open app…</option></select><button class="btn sm ghost" id="nbrowse">Browse…</button></div>
+                <div class="applist" id="napps"></div></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="picker" id="picker"></div>
+<div class="toasts" id="toasts"></div>
+<script src="fx.js"></script>
+<script src="keyboard.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
