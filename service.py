@@ -28,6 +28,7 @@ from ctypes import wintypes as W
 
 import anansi as A
 import engine as E
+import macros as MC
 import sources as S
 
 APP_NAME = "Anansi Reloaded"
@@ -41,7 +42,8 @@ DEFAULT_SETTINGS = {"close_to_tray": True, "start_with_windows": False, "gamma":
                     "off_when_locked": True, "idle_minutes": 0, "hotkeys": True,
                     "heatmap_background": False, "flash_warning_ok": False,
                     "notify_flash": False, "notify_color": "#ffffff", "notify_apps": {}, "notify_skip_fullscreen": True,
-                    "night_shift": False, "night_start": 22, "night_end": 7, "night_dim": 35, "night_warm": 70}
+                    "night_shift": False, "night_start": 22, "night_end": 7, "night_dim": 35, "night_warm": 70,
+                    "macro_keys": {}, "macros_enabled": True}
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -64,7 +66,7 @@ MOD_ALT, MOD_CONTROL, MOD_NOREPEAT = 0x1, 0x2, 0x4000
 EVENT_SYSTEM_FOREGROUND = 0x0003
 TIMER_TRIM, TIMER_IDLE, TIMER_SAVE = 1, 2, 3
 HK_PREV, HK_NEXT, HK_LIGHTS = 1, 2, 3
-CMD_OPEN, CMD_QUIT, CMD_LIGHTS, CMD_PROFILE = 1, 2, 3, 100
+CMD_OPEN, CMD_QUIT, CMD_LIGHTS, CMD_MACROS, CMD_STOPMAC, CMD_PROFILE = 1, 2, 3, 4, 5, 100
 
 
 class WNDCLASSEXW(ctypes.Structure):
@@ -276,8 +278,13 @@ class Service:
                 pass
         self.dev = A.Anansi()
         self.keys = S.KeyHook()
+        self.macros = MC.Macros(self._macro_app_action)
+        self.keys.interceptor = self.macros.intercept
         self.keys.counts.update(self.store.data.get("heat", {}))
         self.engine = E.Engine(self.dev, self.keys)
+        self.engine.on_bootloader = lambda: self.notify(
+            "Your Anansi is in firmware-update mode and can't type. Open Anansi Reloaded for the one-step fix.",
+            "Keyboard needs a firmware repair")
         self.ui = None
         self.ui_open = False
         self.hwnd = None
@@ -324,6 +331,7 @@ class Service:
         self.engine.configure(effect=eid, params=p["params"].get(eid, {}), brightness=p["brightness"],
                               indicators=p["indicators"], gamma=s["gamma"], fps=s["fps"])
         self._sync_night()
+        self._sync_macros()
         self._sync_hook()
         self._update_tip()
 
@@ -335,12 +343,105 @@ class Service:
 
     def _sync_hook(self):
         """Only keep the global keyboard hook while something actually uses keystrokes."""
-        need = self.engine.needs_keys() or self.ui_open or self.store.data["settings"].get("heatmap_background")
+        need = (self.engine.needs_keys() or self.ui_open or self.store.data["settings"].get("heatmap_background")
+                or self.macros.active())
         if need and not self.keys.running:
             self.keys.start()
         elif not need and self.keys.running:
             self.keys.stop()
             self._save_heat()
+
+    # ------------------------------------------------------------ macro keys
+    def _sync_macros(self):
+        s = self.store.data["settings"]
+        self.macros.configure(s.get("macro_keys", {}), self.store.profile.get("macros", {}),
+                              s.get("macros_enabled", True))
+
+    def _macro_app_action(self, kind, what):
+        """Profile and lighting actions bound to a macro key (runs on the macro thread)."""
+        if kind == "profile":
+            names = list(self.store.data["profiles"])
+            if what in ("next", "prev"):
+                i = names.index(self.store.data["active"])
+                what = names[(i + (1 if what == "next" else -1)) % len(names)]
+            if what in names:
+                self.call(self.select_profile, what)
+                self._toast(f"Profile: {what}")
+        elif what == "toggle":
+            self.lights_off = not self.lights_off
+            self.call(self._set_pause)
+            self._toast("Lights off" if self.lights_off else "Lights on")
+        elif what in ("next_effect", "prev_effect"):
+            ids = [k for k in E.EFFECTS if k != "off" and not k.startswith("hw_")]
+            cur = self.store.profile["effect"]
+            i = ids.index(cur) if cur in ids else -1
+            nxt = ids[(i + (1 if what == "next_effect" else -1)) % len(ids)]
+            self.rpc_set_effect(nxt)
+            self._toast(E.EFFECTS[nxt]["name"])
+        elif what in ("bright_up", "bright_down"):
+            b = max(0.0, min(100.0, float(self.store.profile["brightness"]) + (10 if what == "bright_up" else -10)))
+            self.rpc_set_brightness(b)
+            self._toast(f"Brightness {round(b)}%")
+
+    def _check_learned(self):
+        """Store a macro key the hook just learned."""
+        ev = self.macros.learned_event
+        if ev and ev is not getattr(self, "_learned_seen", None):
+            self._learned_seen = ev
+            mk = self.store.data["settings"].setdefault("macro_keys", {})
+            for n in [n for n, c in mk.items() if c == ev[1] or n == ev[0]]:
+                del mk[n]
+            mk[ev[0]] = ev[1]
+            self._save_soon()
+            self.call(self._sync_hook)
+
+    def rpc_macro_state(self):
+        self._check_learned()
+        m = self.macros
+        return {"keys": list(MC.MACRO_KEYS), "learned": self.store.data["settings"].get("macro_keys", {}),
+                "binds": self.store.profile.get("macros", {}), "enabled": m.enabled,
+                "profile": self.store.data["active"], "profiles": list(self.store.data["profiles"])}
+
+    def rpc_learn_macro_key(self, name):
+        if name not in MC.MACRO_KEYS:
+            return False
+        self.macros.learn(name)
+        self.call(self._sync_hook)
+        return True
+
+    def rpc_cancel_learn(self):
+        self.macros.learning = None
+        self.call(self._sync_hook)
+        return True
+
+    def rpc_forget_macro_key(self, name):
+        self.store.data["settings"].get("macro_keys", {}).pop(name, None)
+        self._sync_macros()
+        self.call(self._sync_hook)
+        self._save_soon()
+        return True
+
+    def rpc_set_macro(self, name, action):
+        if name not in MC.MACRO_KEYS:
+            return False
+        act = MC.clean_action(action)
+        binds = self.store.profile.setdefault("macros", {})
+        if act:
+            binds[name] = act
+        else:
+            binds.pop(name, None)
+        self._sync_macros()
+        self.call(self._sync_hook)
+        self._save_soon()
+        return act
+
+    def rpc_test_macro(self, name):
+        self.macros.test(name)
+        return True
+
+    def rpc_stop_macros(self):
+        self.macros.stop()
+        return True
 
     def _save_heat(self):
         if self._heat_dirty:
@@ -457,6 +558,7 @@ class Service:
             (user32.RegisterShellHookWindow if want_sh else user32.DeregisterShellHookWindow)(self.hwnd)
             self._shellhook = want_sh
         self._sync_night()
+        self._sync_macros()
         if s.get("idle_minutes"):
             user32.SetTimer(self.hwnd, TIMER_IDLE, 5000, None)
         else:
@@ -571,6 +673,10 @@ class Service:
         user32.SetMenuDefaultItem(m, CMD_OPEN, 0)
         user32.AppendMenuW(m, MF_POPUP, sub, "Profile")
         user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if self.lights_off else 0), CMD_LIGHTS, "Lights off\tCtrl+Alt+End")
+        if d["settings"].get("macro_keys"):
+            user32.AppendMenuW(m, MF_STRING | (MF_CHECKED if d["settings"].get("macros_enabled", True) else 0), CMD_MACROS, "Macro keys")
+        if self.macros.running():
+            user32.AppendMenuW(m, MF_STRING, CMD_STOPMAC, "Stop running macros")
         user32.AppendMenuW(m, MF_SEPARATOR, 0, None)
         user32.AppendMenuW(m, MF_STRING, CMD_QUIT, "Quit")
         pt = W.POINT()
@@ -586,6 +692,10 @@ class Service:
         elif cmd == CMD_LIGHTS:
             self.lights_off = not self.lights_off
             self._set_pause()
+        elif cmd == CMD_MACROS:
+            self.rpc_set_setting("macros_enabled", not self.store.data["settings"].get("macros_enabled", True))
+        elif cmd == CMD_STOPMAC:
+            self.macros.stop()
         elif cmd >= CMD_PROFILE and cmd - CMD_PROFILE < len(names):
             self.select_profile(names[cmd - CMD_PROFILE])
 
@@ -620,6 +730,7 @@ class Service:
         user32.SetTimer(self.hwnd, TIMER_TRIM, 1500, None)
 
     def quit(self):
+        self.macros.stop()                  # release any key a running macro holds
         self._save_heat()
         self._save()
         self.engine.stop()
@@ -690,7 +801,8 @@ class Service:
         return {"connected": self.dev.connected, "firmware": self.dev.firmware,
                 "serial": (sn[:4] + "••••" + sn[-3:]) if sn else None,
                 "path": "USB 1532:010F · interface 2", "writes": self.dev.writes, "errors": self.dev.errors,
-                "log": self.dev.log[-12:], "hook": self.keys.running, "animating": self.engine.animating}
+                "log": self.dev.log[-12:], "hook": self.keys.running, "animating": self.engine.animating,
+                "bootloader": self.engine.bootloader}
 
     def _synapse(self):
         t, v = self._syn
@@ -698,6 +810,12 @@ class Service:
             v = process_running("RzSynapse.exe")
             self._syn = (time.time(), v)
         return v
+
+    def _macro_frame(self):
+        self._check_learned()
+        m = self.macros
+        return {"learning": m.learning, "learned": m.learned_event and [m.learned_event[0], m.learned_event[1], m.learned_event[2]],
+                "fired": m.fired and [m.fired[0], m.fired[1]], "running": m.running()}
 
     def rpc_frame(self, seq=0):
         e = self.engine
@@ -709,7 +827,8 @@ class Service:
         return {
             "rgb": e.current, "raw": [round(v) for v in raw], "pressed": list(self.keys.pressed), "leds": e.led_state, "locks": S.lock_states(),
             "fps": round(e.fps_real), "animating": e.animating,
-            "connected": self.dev.connected, "paused": e.paused_reason, "synapse": self._synapse(),
+            "macro": self._macro_frame(),
+            "connected": self.dev.connected, "bootloader": e.bootloader, "paused": e.paused_reason, "synapse": self._synapse(),
             "events": self.keys.since(seq), "seq": self.keys.seq, "wpm": round(self.keys.wpm()),
             "rollover": self.keys.max_rollover,
             "audio": {"ok": a.ok, "err": a.error, "level": a.level, "beat": a.beat, "bands": a.bands},
@@ -798,6 +917,12 @@ class Service:
                   "applicationframehost.exe", "systemsettings.exe"}
         return sorted(found)
 
+    def rpc_open_updater(self):
+        """Razer's official Anansi firmware updater: the fix for a keyboard stuck in
+        its bootloader. Opens in the browser, so the person sees where it comes from."""
+        os.startfile(A.UPDATER_URL)
+        return True
+
     def rpc_identify(self):
         self.engine.flash((255, 255, 255), 1.4)
         return True
@@ -819,6 +944,7 @@ class Service:
 
     # ---- profiles
     def select_profile(self, name):
+        self.macros.stop()                  # never carry a looping macro into another profile
         if name in self.store.data["profiles"]:
             self.store.data["active"] = name
             self._apply_profile()
@@ -916,11 +1042,13 @@ class Service:
                 self._set_startup(bool(value))
             except OSError as e:
                 return {"error": f"Couldn't change startup: {e}"}
-        sets[key] = value
         if key == "notify_apps":
             value = {str(k).lower(): str(v) for k, v in dict(value).items()}
         if key in ("night_start", "night_end", "night_dim", "night_warm"):
             value = float(value)
+        if key == "macro_keys":
+            return False                  # learned through rpc_learn_macro_key only
+        sets[key] = value
         if key in ("gamma", "fps"):
             self.engine.configure(**{key: value})
         self._save()

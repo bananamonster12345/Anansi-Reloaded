@@ -3,7 +3,7 @@
 # Anansi Reloaded
 ### The software your Razer Anansi keyboard deserves
 
-**31 lighting effects · Strobe · Music visualizer · Macro & gaming LEDs · Per-app profiles: in one fast, free app for Windows 10 and 11.**
+**M1–M5 macro keys · 31 lighting effects · Strobe · Music visualizer · Macro & gaming LEDs · Per-app profiles: in one fast, free app for Windows 10 and 11.**
 
 [![Download for Windows](https://img.shields.io/badge/Download-Windows%20.exe-44d62c?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/silverrrsurferrr/Anansi-Reloaded/releases/latest)
 [![Latest release](https://img.shields.io/github/v/release/silverrrsurferrr/Anansi-Reloaded?style=for-the-badge&color=4d8dff)](https://github.com/silverrrsurferrr/Anansi-Reloaded/releases/latest)
@@ -21,6 +21,7 @@ The **Razer Anansi** MMO gaming keyboard was only ever supported by the old **Ra
 
 It's a single, portable `.exe`. Download it, double-click it, and your Anansi comes back to life. There's no installer, no account, no ads and no telemetry.
 
+- ⌨️ **Macro keys M1–M5:** shortcuts, recorded macros, text, media keys, app launches, profile and lighting controls
 - 🌈 **31 lighting effects**, from classic breathing and spectrum to strobe, fire, thunderstorm, ocean, lava lamp and synthwave
 - 🎵 **Music visualizer** that lights the keyboard to whatever your PC is playing (no microphone needed)
 - 🖥️ **Screen ambience** that matches the backlight to the colours on your monitor
@@ -50,6 +51,26 @@ Every effect has its own controls (colours, palettes, speed and more), and chang
 | **Wellbeing** | Breathing Coach (guided box, 4-7-8 and coherent breathing), Focus Timer (a Pomodoro timer on your keyboard) |
 | **Onboard** | Static, Spectrum, Breathing and Blink, saved on the keyboard itself, so they keep working without the app or on another PC |
 
+### Macro keys (M1–M5)
+![Macro key remapping for the Razer Anansi M1–M5 keys](docs/macros.png)
+
+Give each of the Anansi's five macro keys its own job, with no Synapse needed:
+
+| Action | What it does |
+| --- | --- |
+| **Shortcut** | Any key or combination (Ctrl + Shift + M, F5, Alt + Tab…). Optional **hold mode** keeps it pressed while you hold the macro key, for movement, sprint or push-to-talk |
+| **Macro** | Record a key sequence with its real timing. Play it once, up to 99 times, **while held** or **toggled** on and off. Use the recorded timing, a fixed delay or full speed |
+| **Text** | Types a phrase, in any language, emoji included |
+| **Media** | Play/pause, next, previous, stop, volume up/down, mute |
+| **Launch** | Opens a program, shortcut, file, folder or website |
+| **Profile / Lighting** | Switch profile, turn the lights on/off, change effect or brightness |
+| **Disable** | Switch the key off so stray presses do nothing |
+
+- **Set up in one press.** The macro keys don't have codes of their own: each sends whatever key is stored for it in the keyboard. Press a macro key once and the app learns it. If it shares its code with a real key (for example, keys you set in Synapse), the app tells you so.
+- **Per profile:** macros belong to a profile, so linking a profile to a game gives you game-only macros.
+- Macro output is sent with game-friendly scan codes, never triggers another macro, and never leaves a key stuck down. Changing profile or quitting stops anything still running.
+- Pressed macro keys light up live in Key Lab and on the Macro Keys page.
+
 ### Macro and gaming LEDs
 The Anansi's red **macro LED** and green **gaming LED** can each show something useful: Caps Lock, Num Lock or Scroll Lock, slow blink, keypress flash, music beat, CPU over 80%, fast typing, follow the backlight, or let the effect drive them (Breathing Coach shows green for in and red for out).
 
@@ -60,7 +81,7 @@ The Anansi's red **macro LED** and green **gaming LED** can each show something 
 - Export and import profiles to share them
 
 ### Key Lab
-- **Key tester** for every key, including M1 to M5 and the T1 to T7 thumb keys
+- **Key tester** for every key, including the M1 to M5 macro keys once they're set up
 - **N-key rollover test**, live **typing speed (WPM)** and a **heatmap** of the keys you use most
 
 ### Night Shift and Notification Flash
@@ -112,8 +133,11 @@ Yes. **Audio Visualizer** and **Chromesthesia** listen to whatever your PC is pl
 **Does my lighting stay when the app is closed?**
 Close the window and the tray service keeps every effect running. Quit completely and the keyboard goes back to its **onboard** lighting, which you can set on the **Device & Onboard** page.
 
-**Can I remap the M1 to M5 macro keys?**
-Not yet. This version is about lighting, LEDs and profiles. Key Lab detects the macro and thumb keys.
+**Can I remap the M1 to M5 macro keys on the Razer Anansi?**
+Yes. Open **Macro Keys**, pick a key, press it once so the app learns it, then choose a shortcut, recorded macro, text, media key, app launch or lighting control.
+
+**My Razer Anansi stopped working, its lights are off and Windows shows "Razer Bootloader". How do I fix it?**
+The keyboard is stuck in firmware-update mode. Unplugging won't clear it. Run Razer's official firmware updater, [Razer_Anansi_FirmwareUpdater_v1.02.exe](https://dl.razerzone.com/drivers/Anansi/win/Razer_Anansi_FirmwareUpdater_v1.02.exe), with the keyboard plugged in, and it will be back in about a minute. Anansi Reloaded spots this state, shows the fix, and links to the updater. The app can't cause it: its protocol layer refuses every command except reads and lighting commands, so device-mode and firmware commands never reach the keyboard.
 
 **Does it work with other Razer keyboards (BlackWidow, Lycosa, Naga)?**
 It's made specifically for the Razer Anansi (USB ID 1532:010F). Other keyboards won't be detected.
@@ -145,7 +169,8 @@ python -m PyInstaller --noconfirm --windowed --onefile --name "Anansi Reloaded" 
 | `app.py` | Entry point and settings window process |
 | `service.py` | Background tray service: owns the keyboard, profiles, hotkeys, notifications |
 | `engine.py` | Lighting engine and all effects |
-| `anansi.py` | USB HID protocol for the Razer Anansi |
+| `macros.py` | Macro keys: learning, actions and playback |
+| `anansi.py` | USB HID protocol for the Razer Anansi, with its safety allowlist |
 | `sources.py` | Keyboard hook, audio capture, screen colour, CPU load |
 | `winframe.py` | Window resizing and snapping |
 | `ui/` | Interface (HTML / CSS / JS), including the top-down keyboard art |
@@ -156,4 +181,4 @@ python -m PyInstaller --noconfirm --windowed --onefile --name "Anansi Reloaded" 
 
 <sub>Anansi Reloaded is an independent, unofficial project and is not affiliated with or endorsed by Razer Inc. Razer, Anansi and Synapse are trademarks of Razer Inc. Product names are used only to identify compatible hardware.</sub>
 
-<sub>Keywords: Razer Anansi software, Razer Anansi driver, Razer Anansi Windows 10, Razer Anansi Windows 11, Razer Anansi lighting, Razer Anansi backlight colour, Razer Anansi Synapse alternative, Razer Synapse 2 replacement, Anansi MMO keyboard, Razer Anansi RGB, Razer Anansi strobe, Razer Anansi breathing effect, Razer Anansi macro LED, keyboard music visualizer, RGB keyboard software Windows.</sub>
+<sub>Keywords: Razer Anansi software, Razer Anansi driver, Razer Anansi Windows 10, Razer Anansi Windows 11, Razer Anansi lighting, Razer Anansi backlight colour, Razer Anansi Synapse alternative, Razer Synapse 2 replacement, Anansi MMO keyboard, Razer Anansi RGB, Razer Anansi strobe, Razer Anansi breathing effect, Razer Anansi macro keys, Razer Anansi M1-M5 remap, Razer Anansi macro software, Razer Anansi bootloader fix, Razer Anansi not working, Razer Anansi macro LED, keyboard music visualizer, RGB keyboard software Windows.</sub>

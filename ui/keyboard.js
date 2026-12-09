@@ -56,7 +56,7 @@ window.KB = (() => {
   for (let i = 1; i <= 12; i++) VK[String(111 + i)] = 'F' + i;
   for (let i = 0; i <= 9; i++) VK[String(48 + i)] = String(i);
   for (let c = 65; c <= 90; c++) VK[String(c)] = String.fromCharCode(c);
-  function idOf(kid) { const [vk, ext] = kid.split(':'); return VK[kid] || VK[vk + ':' + ext] || VK[vk] || null; }
+  function idOf(kid) { if (/^[MT]\d$/.test(kid)) return kid; const [vk, ext] = kid.split(':'); return VK[kid] || VK[vk + ':' + ext] || VK[vk] || null; }
 
   // Legends as printed on the real Anansi caps: [lines...] and an optional icon.
   const TWO = {TILDE:['~','`'],'1':['!','1'],'2':['@','2'],'3':['#','3'],'4':['$','4'],'5':['%','5'],'6':['^','6'],'7':['&','7'],

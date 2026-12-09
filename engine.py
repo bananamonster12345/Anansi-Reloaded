@@ -303,6 +303,8 @@ def morse_timeline(text):
 class Engine:
     def __init__(self, dev: A.Anansi, keys: S.KeyHook):
         self.dev = dev
+        self.bootloader = False
+        self.on_bootloader = None          # called once when the keyboard turns up in its bootloader
         self.keys = keys
         self.audio = S.Audio()
         self.screen = S.Screen()
@@ -827,10 +829,19 @@ class Engine:
         last = time.perf_counter()
         frames, fps_t = 0, last
         fast = False
+        check = 0.0
         _thread_eco(True)
         while not self._stop:
             frame_dt = 1 / max(10, self.fps)
             now = time.perf_counter()
+            if now - check >= 2:
+                # Notice an unplug even when nothing is being sent, and whether the
+                # keyboard is sitting in its firmware-update bootloader instead.
+                check = now
+                self.dev.still_there()
+                was, self.bootloader = self.bootloader, not self.dev.connected and A.in_bootloader()
+                if self.bootloader and not was and self.on_bootloader:
+                    self.on_bootloader()
             dt, last = min(now - last, 0.25), now
             try:
                 self._tick(now - self._t0, dt)
@@ -858,7 +869,7 @@ class Engine:
                     fast = False
                     _thread_eco(True)
                 self.animating = False
-                self._wake.wait(pace)
+                self._wake.wait(min(pace, 2.0))
                 self._wake.clear()
                 last = time.perf_counter()
                 continue

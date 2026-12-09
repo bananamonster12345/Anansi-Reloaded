@@ -45,7 +45,8 @@ def run_ui():
 
     link = Link()
     REMOTE = ["get_state", "device_info", "frame", "heat", "reset_heat", "wants", "set_effect", "set_params",
-              "set_brightness", "set_indicator", "set_custom_colors", "save_onboard", "identify", "raw_command",
+              "set_brightness", "set_indicator", "set_custom_colors", "save_onboard", "identify", "raw_command", "open_updater", "macro_state", "learn_macro_key", "cancel_learn",
+              "forget_macro_key", "set_macro", "test_macro", "stop_macros",
               "read_onboard", "select_profile", "new_profile", "rename_profile", "delete_profile", "set_apps",
               "set_auto_switch", "set_setting", "close_synapse", "test_notify", "running_apps"]
 
@@ -59,6 +60,10 @@ def run_ui():
         def pick_exe(self):
             r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=("Programs (*.exe)",))
             return os.path.basename(r[0]).lower() if r else None
+
+        def pick_program(self):
+            r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=("Programs and shortcuts (*.exe;*.lnk;*.bat;*.cmd)", "All files (*.*)"))
+            return r[0] if r else None
 
         def export_profile(self):
             name = link.call("get_state")["active"]

@@ -12,6 +12,7 @@ gdi32 = ctypes.WinDLL("gdi32")
 kernel32 = ctypes.WinDLL("kernel32")
 
 # ---------------------------------------------------------------- keyboard hook
+SELF_TAG = 0x414E5253          # dwExtraInfo on every keystroke this app sends ("ANRS")
 WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN, WM_KEYUP, WM_SYSKEYUP = 13, 0x100, 0x104, 0x101, 0x105
 LRESULT = ctypes.c_ssize_t
 HOOKPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_int, W.WPARAM, W.LPARAM)
@@ -45,6 +46,7 @@ class KeyHook:
         self.last_press = 0.0
         self.max_rollover = 0
         self._proc = HOOKPROC(self._cb)
+        self.interceptor = None    # fn(kid, down) -> macro key name to swallow, or None
         self._thread = None
         self.listeners = []
 
@@ -83,8 +85,22 @@ class KeyHook:
     def _cb(self, code, wp, lp):
         if code == 0:
             k = ctypes.cast(lp, ctypes.POINTER(KBDLLHOOKSTRUCT)).contents
+            if k.dwExtraInfo == SELF_TAG:
+                # Keystrokes this app typed (macro output): pass them on untouched,
+                # never count them and never let them trigger another macro.
+                return user32.CallNextHookEx(None, code, wp, lp)
             kid = f"{k.vkCode}:{1 if k.flags & 1 else 0}"
             down = wp in (WM_KEYDOWN, WM_SYSKEYDOWN)
+            icpt = self.interceptor
+            if icpt is not None:
+                try:
+                    name = icpt(kid, down)
+                except Exception:
+                    name = None
+                if name:
+                    # A macro key: swallow the keystroke and show it as the macro key itself.
+                    self._note(name, down, time.time())
+                    return 1
             now = time.time()
             if down and kid not in self.pressed:
                 self.pressed[kid] = now
@@ -104,6 +120,17 @@ class KeyHook:
                 self.seq += 1
                 self.events.append((self.seq, kid, False))
         return user32.CallNextHookEx(None, code, wp, lp)
+
+    def _note(self, kid, down, now):
+        """Record a press or release for the live views without counting it as typing."""
+        if down and kid not in self.pressed:
+            self.pressed[kid] = now
+            self.seq += 1
+            self.events.append((self.seq, kid, True))
+        elif not down and kid in self.pressed:
+            del self.pressed[kid]
+            self.seq += 1
+            self.events.append((self.seq, kid, False))
 
     def wpm(self, window=6.0):
         now = time.time()

@@ -4,6 +4,7 @@ let api, S = null, seq = 0, page = 'light', fxGroup = 'All';
 const PAGES = {
   light: ['Lighting', 'Live effects rendered in real time and streamed to your keyboard'],
   ind: ['Indicator LEDs', 'Two hidden light zones, unlocked'],
+  mac: ['Macro Keys', 'Give M1–M5 shortcuts, recorded macros, text, media and app launches'],
   lab: ['Key Lab', 'Key tester, rollover test, typing speed and a heatmap of how you type'],
   prof: ['Profiles', 'Lighting setups that switch by hand, by hotkey or by app'],
   dev: ['Device & Onboard', 'Firmware, onboard memory and the raw protocol'],
@@ -395,7 +396,7 @@ $('#csend').onclick = async () => {
   const r = await api.raw_command(parseInt($('#ccls').value, 16), parseInt($('#ccmd').value, 16), args.map(a => parseInt(a, 16)), null);
   const line = document.createElement('div');
   const h2 = n => n.toString(16).padStart(2, '0').toUpperCase();
-  line.className = r.status === 'ok' ? 'ok' : 'bad';
+  line.className = r.status === 'ok' ? 'ok' : r.status === 'blocked' ? 'warn' : 'bad';
   line.textContent = `> ${$('#ccls').value.toUpperCase()} ${$('#ccmd').value.toUpperCase()} [${args.join(' ').toUpperCase()}]   ⇒ ${r.status}${r.data ? '  ' + r.data.map(h2).join(' ') : ''}${r.error ? '  ' + r.error : ''}`;
   $('#clog').prepend(line);
 };
@@ -477,6 +478,7 @@ function go(p) {
   requestAnimationFrame(() => $$('.page.active .seg').forEach(segSync));
   if (p === 'dev') { api.device_info().then(drawDevice); readOnboard(); }
   if (p === 'lab' && labMode === 'heat') loadHeat().then(() => kbLab.heat(heatCounts));
+  if (p === 'mac') MAC.open();
 }
 $('#nav').onclick = e => { const b = e.target.closest('button'); if (b) go(b.dataset.page); };
 
@@ -498,13 +500,25 @@ async function tick() {
   chip.classList.toggle('off', !f.connected); chip.classList.toggle('paused', !!f.paused && f.connected);
   $('#livetxt').textContent = !f.connected ? 'OFFLINE' : f.paused ? 'PAUSED' : `LIVE · ${f.fps} FPS`;
   $('#cdot').className = 'dot ' + (f.connected ? 'on' : 'bad');
-  $('#ctext').textContent = f.connected ? 'Connected' : 'Not found';
+  $('#ctext').textContent = f.connected ? 'Connected' : f.bootloader ? 'Needs repair' : 'Not found';
   const ban = $('#banner');
-  if (!f.connected) { ban.innerHTML = '⚠ The Razer Anansi isn\'t connected. Plug it in and it will be picked up automatically.'; ban.classList.add('show'); }
+  ban.classList.toggle('urgent', !!f.bootloader);
+  if (f.bootloader) {
+    // The keyboard is in its firmware-update bootloader: it can't type and its lights are off.
+    if (!ban.querySelector('#bfix')) {
+      ban.innerHTML = '⚠ <span>Your Anansi is in <b>firmware-update mode</b>, so it can\'t type and its lights are off. Unplugging won\'t fix it. '
+        + 'Run Razer\'s official firmware updater with the keyboard plugged in, and it will be back in about a minute.</span>'
+        + '<button class="btn sm" id="bfix">Get Razer\'s updater</button>';
+      $('#bfix').onclick = () => api.open_updater();
+    }
+    ban.classList.add('show');
+  }
+  else if (!f.connected) { ban.innerHTML = '⚠ The Razer Anansi isn\'t connected. Plug it in and it will be picked up automatically.'; ban.classList.add('show'); }
   else if (f.synapse) { ban.innerHTML = '⚠ Razer Synapse is running and can overwrite your lighting. <button class="btn sm" id="bkill">Close Synapse</button>'; ban.classList.add('show'); $('#bkill').onclick = () => $('#killsyn').click(); }
   else if (f.paused) { ban.innerHTML = `● Lighting paused: ${esc(f.paused)}.`; ban.classList.add('show'); }
   else ban.classList.remove('show');
   if (f.toast) { toast(f.toast.text, 'info', 1800); }
+  if (f.macro) MAC.frame(f.macro);
   if (S && f.active !== S.active) load(await api.get_state());
   // keys
   for (const [, kid, down] of f.events) {
@@ -535,6 +549,7 @@ function load(state) {
   bright.value = S.profile.brightness; paintBright();
   buildIndicators(); buildProfiles(); buildSettings();
   drawOnbColor();
+  if (page === 'mac') MAC.open();
 }
 
 function bindWindow() {
