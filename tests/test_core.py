@@ -232,5 +232,38 @@ class PopupStart(unittest.TestCase):
         self.assertEqual(o._q.qsize(), 1)       # still queued for when the window exists
 
 
+class KeypressPacing(unittest.TestCase):
+    """Issue #9: keystrokes only speed the engine up when something reacts to them."""
+
+    def setUp(self):
+        import sources as S
+        self.eng = E.Engine(UnpluggedDevice(), S.KeyHook())
+
+    def tearDown(self):
+        self.eng.stop()
+        self.eng.wake()
+
+    def test_still_effect_stays_asleep(self):
+        self.eng.configure(effect="static", indicators={"macro": "off", "game": "off"})
+        self.eng._on_key("65:0")
+        self.assertIsNotNone(self.eng._pace())          # None would mean "render at full FPS"
+
+    def test_reactive_effect_wakes(self):
+        self.eng.configure(effect="reactive")
+        self.eng._on_key("65:0")
+        self.assertIsNone(self.eng._pace())
+
+    def test_keypress_indicator_wakes(self):
+        self.eng.configure(effect="static", indicators={"macro": "keys"})
+        self.eng._on_key("65:0")
+        self.assertIsNone(self.eng._pace())
+
+    def test_hex2rgb_still_parses(self):
+        self.assertEqual(E.hex2rgb("#44d62c"), (68, 214, 44))
+        self.assertEqual(E.hex2rgb("#fff"), (255, 255, 255))
+        self.assertEqual(E.hex2rgb(None), (0, 0, 0))
+        self.assertEqual(E.hex2rgb("nonsense"), (0, 0, 0))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,6 +7,7 @@ effect runs. Only changed frames are sent, so a static scene costs nothing.
 """
 import colorsys
 import ctypes
+import functools
 import math
 import random
 import re
@@ -243,7 +244,10 @@ def clean_params(eid, params):
 
 
 # ------------------------------------------------------------------ colour helpers
+@functools.lru_cache(maxsize=512)
 def hex2rgb(h):
+    """'#rrggbb' (or '#rgb') -> (r, g, b). Cached: effects look their colours up on
+    every frame, and there are only ever a handful of distinct ones."""
     h = (h or "#000000").lstrip("#")
     if len(h) == 3:
         h = "".join(c * 2 for c in h)
@@ -440,6 +444,10 @@ class Engine:
     def _on_key(self, kid):
         self._reactive = 1.0
         self._key_flash = 1.0
+        if not self.needs_keys():
+            # Nothing on screen reacts to keys (a still effect, no keypress indicator):
+            # don't spend 0.6 s at full frame rate on every keystroke for nothing.
+            return
         self._busy_until = time.perf_counter() + 0.6
         self._wake.set()
         m = self.params.get("mode")
