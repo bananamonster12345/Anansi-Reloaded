@@ -954,14 +954,17 @@ class Engine:
                 time.sleep(rest)
 
     def _tick(self, t, dt):
+        if not self.dev.connected:
+            # Reconnect outside self._lock: configure() needs that lock, and holding it
+            # through a one-second wait froze the window while the keyboard was unplugged.
+            try:
+                self.dev.open()
+            except Exception:
+                self._wake.wait(1)
+                self._wake.clear()
+                return
+            self.resync()
         with self._lock:
-            if not self.dev.connected:
-                try:
-                    self.dev.open()
-                    self.resync()
-                except Exception:
-                    time.sleep(1)
-                    return
             if self._dirty_init:
                 self._dirty_init = False
                 self.dev.set_led(True, A.LED_BACKLIGHT, A.NOSTORE)

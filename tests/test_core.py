@@ -63,5 +63,43 @@ class CleanParams(unittest.TestCase):
         self.assertEqual(q["params"], {"static": {}, "cycle": {}})
 
 
+class UnpluggedDevice:
+    """Stands in for anansi.Anansi with the keyboard unplugged."""
+    connected = False
+
+    def open(self):
+        raise OSError("Razer Anansi not found")
+
+    def still_there(self):
+        return False
+
+    def close(self):
+        pass
+
+    def _note(self, text):
+        pass
+
+
+class EngineWhileUnplugged(unittest.TestCase):
+    """Issue #4: configure() must not wait for the reconnect attempt."""
+
+    def test_configure_stays_fast(self):
+        import sources as S
+        eng = E.Engine(UnpluggedDevice(), S.KeyHook())
+        try:
+            eng.configure(effect="spectrum")           # an animated effect keeps the loop busy
+            import time
+            worst = 0.0
+            for _ in range(15):
+                t0 = time.perf_counter()
+                eng.configure(brightness=50)
+                worst = max(worst, time.perf_counter() - t0)
+                time.sleep(0.1)
+            self.assertLess(worst, 0.2)
+        finally:
+            eng.stop()
+            eng.wake()
+
+
 if __name__ == "__main__":
     unittest.main()
