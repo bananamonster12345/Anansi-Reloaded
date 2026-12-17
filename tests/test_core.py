@@ -180,5 +180,57 @@ class CallQueue(unittest.TestCase):
         self.assertEqual(noted, [("boom", "ValueError")])
 
 
+class FakeHandle:
+    def __init__(self):
+        self.closed = False
+
+    def send_feature_report(self, data):
+        raise OSError("device disconnected")
+
+    def close(self):
+        self.closed = True
+
+
+class DeviceHandles(unittest.TestCase):
+    """Issue #7: a lost keyboard's handle is closed, not just forgotten."""
+
+    def test_closed_after_a_usb_error(self):
+        import anansi as A
+        dev, h = A.Anansi(), FakeHandle()
+        dev._h = h
+        with self.assertRaises(OSError):
+            dev.set_rgb((1, 2, 3))
+        self.assertTrue(h.closed)
+        self.assertFalse(dev.connected)
+
+    def test_closed_after_unplug(self):
+        import anansi as A
+        dev, h = A.Anansi(), FakeHandle()
+        dev._h = h
+        real, A.usb_present = A.usb_present, lambda pid: False
+        try:
+            self.assertFalse(dev.still_there())
+        finally:
+            A.usb_present = real
+        self.assertTrue(h.closed)
+
+
+class PopupStart(unittest.TestCase):
+    """Issue #8: the first popup must not wait for the popup thread to start."""
+
+    def test_show_returns_at_once(self):
+        import time
+        import osd as OSD
+
+        class SlowStart(OSD.Osd):
+            def _run(self):
+                time.sleep(1.5)         # a popup thread that is slow to create its window
+        o = SlowStart()
+        t0 = time.perf_counter()
+        o.show("Recording macro")
+        self.assertLess(time.perf_counter() - t0, 0.1)
+        self.assertEqual(o._q.qsize(), 1)       # still queued for when the window exists
+
+
 if __name__ == "__main__":
     unittest.main()
