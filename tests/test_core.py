@@ -101,5 +101,84 @@ class EngineWhileUnplugged(unittest.TestCase):
             eng.wake()
 
 
+class StoreSaving(unittest.TestCase):
+    """Issue #5: saving while other threads change the settings."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self._saved = SV.DATA_DIR, SV.DATA_FILE
+        SV.DATA_DIR = self.tmp.name
+        SV.DATA_FILE = os.path.join(self.tmp.name, "settings.json")
+        self.store = SV.Store()
+
+    def tearDown(self):
+        SV.DATA_DIR, SV.DATA_FILE = self._saved
+        self.tmp.cleanup()
+
+    def test_concurrent_saves_and_changes(self):
+        import json
+        import threading
+        stop = threading.Event()
+        errors = []
+
+        def change():                       # like the macro thread bumping {counter}s
+            i = 0
+            while not stop.is_set():
+                c = self.store.data["settings"]["counters"]
+                c[f"k{i % 500}"] = i
+                if i % 3 == 0:
+                    c.pop(f"k{(i * 7) % 500}", None)
+                i += 1
+
+        def save():
+            try:
+                for _ in range(12):
+                    self.store.save()
+            except Exception as e:          # the old save() died with RuntimeError here
+                errors.append(e)
+
+        changer = threading.Thread(target=change)
+        changer.start()
+        savers = [threading.Thread(target=save) for _ in range(3)]
+        for t in savers:
+            t.start()
+        for t in savers:
+            t.join()
+        stop.set()
+        changer.join()
+        self.assertEqual(errors, [])
+        with open(SV.DATA_FILE, encoding="utf-8") as f:
+            self.assertIn("profiles", json.load(f))
+
+    def test_newest_snapshot_wins(self):
+        self.store.data["active"] = "Gaming"
+        self.store.save()
+        self.store._written = self.store._gen + 5      # pretend a newer save already landed
+        self.store.data["active"] = "Movie"
+        self.store.save()                               # older generation: must not overwrite
+        import json
+        with open(SV.DATA_FILE, encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["active"], "Gaming")
+
+
+class CallQueue(unittest.TestCase):
+    """Issue #6: a failing queued call neither stalls the others nor disappears."""
+
+    def test_failure_is_noted_and_the_rest_still_run(self):
+        import collections
+        import threading
+        ran, noted = [], []
+
+        def boom():
+            raise ValueError("bad")
+        svc = types.SimpleNamespace(store=types.SimpleNamespace(lock=threading.RLock()),
+                                    _calls=collections.deque([(boom, ()), (ran.append, (1,)), (ran.append, (2,))]))
+        svc._internal_error = lambda where, e: noted.append((where, type(e).__name__))
+        SV.Service._run_calls(svc)
+        self.assertEqual(ran, [1, 2])
+        self.assertEqual(noted, [("boom", "ValueError")])
+
+
 if __name__ == "__main__":
     unittest.main()

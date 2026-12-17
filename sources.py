@@ -216,7 +216,9 @@ class KeyHook:
         return n / 5 * (60 / window)
 
     def since(self, seq):
-        return [e for e in self.events if e[0] > seq]
+        # list() copies the deque in one step; iterating it directly while the hook
+        # thread appends raises "deque mutated during iteration"
+        return [e for e in list(self.events) if e[0] > seq]
 
 
 def mic_users():
