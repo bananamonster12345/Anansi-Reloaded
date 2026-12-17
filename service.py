@@ -151,6 +151,10 @@ _sig(user32.GetWindowRect, W.BOOL, W.HWND, ctypes.POINTER(W.RECT))
 _sig(user32.GetSystemMetrics, ctypes.c_int, ctypes.c_int)
 HINST = kernel32.GetModuleHandleW(None)
 SELF_EXE = os.path.basename(sys.executable).lower()      # this app's own process name, whatever the exe is called
+# Process names that are this app (under any of its names, or run from source): never
+# flash for them, switch profiles for them or offer them as apps.
+OWN_EXES = frozenset({SELF_EXE, "anansi reloaded.exe", "anansi-reloaded.exe", "anansi control center.exe",
+                      "python.exe", "pythonw.exe"})
 HSHELL_FLASH = 0x8006
 
 
@@ -550,10 +554,6 @@ class Service:
             self._timer_thread = threading.Thread(target=self._timer_loop, daemon=True, name="timers")
             self._timer_thread.start()
 
-    @staticmethod
-    def timers_label(act, name):
-        return act.get("label") or name
-
     def _timers_sync(self):
         end = max((t["end"] for t in self.timers.values()), default=0)
         self.engine.timer_led = time.perf_counter() + (end - time.time()) if self.timers else None
@@ -635,7 +635,6 @@ class Service:
         self.call(self._sync_hook)
 
     def rpc_test_osd(self):
-        s = self.store.data["settings"]
         self.osd.enabled = True
         self.osd.show("Anansi Reloaded", "This is how popups look", 2.2, self._accent())
         return True
@@ -942,7 +941,7 @@ class Service:
         self._flashed = {h: t for h, t in self._flashed.items() if now - t < 60}
         self._flashed[hwnd] = now
         exe = exe_of(hwnd) or ""
-        if exe in (SELF_EXE, "anansi reloaded.exe", "anansi-reloaded.exe", "anansi control center.exe", "python.exe", "pythonw.exe"):
+        if exe in OWN_EXES:
             return
         apps = s.get("notify_apps") or {}
         col = apps.get(exe) or s.get("notify_color") or "#ffffff"
@@ -967,7 +966,7 @@ class Service:
 
     def _foreground_changed(self, hwnd):
         exe = exe_of(hwnd)
-        if not exe or exe in (SELF_EXE, "anansi reloaded.exe", "anansi-reloaded.exe", "anansi control center.exe", "python.exe", "pythonw.exe", "explorer.exe"):
+        if not exe or exe in OWN_EXES or exe == "explorer.exe":
             return
         prof = self.store.data["profiles"]
         match = next((n for n, p in prof.items() if exe in p.get("apps", [])), None)
@@ -1162,7 +1161,7 @@ class Service:
             "summaries": {n: {"effect": p["effect"], "apps": p.get("apps", []), "brightness": p["brightness"]}
                           for n, p in d["profiles"].items()},
             "auto_switch": d.get("auto_switch", False), "default_profile": d.get("default_profile"),
-            "settings": d["settings"], "custom_colors": d.get("custom_colors", []), "device": self.rpc_device_info(),
+            "settings": d["settings"], "device": self.rpc_device_info(),
         }
 
     def rpc_device_info(self):
@@ -1257,11 +1256,6 @@ class Service:
         self._save_soon()
         return True
 
-    def rpc_set_custom_colors(self, cols):
-        self.store.data["custom_colors"] = cols[:12]
-        self._save_soon()
-        return True
-
     def rpc_save_onboard(self, mode, color, brightness):
         try:
             self.dev.write_onboard(mode, E.hex2rgb(color), brightness * 2.55)
@@ -1286,8 +1280,7 @@ class Service:
                     found.add(e)
             return True
         user32.EnumWindows(EnumProc(cb), 0)
-        found -= {SELF_EXE, "anansi reloaded.exe", "anansi-reloaded.exe", "anansi control center.exe", "python.exe", "pythonw.exe", "explorer.exe", "textinputhost.exe",
-                  "applicationframehost.exe", "systemsettings.exe"}
+        found -= OWN_EXES | {"explorer.exe", "textinputhost.exe", "applicationframehost.exe", "systemsettings.exe"}
         return sorted(found)
 
     def rpc_open_updater(self):
