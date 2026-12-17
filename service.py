@@ -231,7 +231,7 @@ def imported_profile(name, p):
     elif "effect" in p:
         q["effect"] = "static"
     if isinstance(p.get("params"), dict):
-        q["params"] = {k: v for k, v in p["params"].items() if k in E.EFFECTS and isinstance(v, dict)}
+        q["params"] = {k: E.clean_params(k, v) for k, v in p["params"].items() if k in E.EFFECTS and isinstance(v, dict)}
     if "brightness" in p:
         q["brightness"] = max(0.0, min(100.0, float(p["brightness"])))
     if isinstance(p.get("gaming"), dict):
@@ -302,6 +302,9 @@ class Store:
                     base.update(p)
                     if base["effect"] not in E.EFFECTS:
                         base["effect"] = "static"
+                    if not isinstance(base.get("params"), dict):
+                        base["params"] = {}
+                    base["params"] = {k: E.clean_params(k, v) for k, v in base["params"].items() if k in E.EFFECTS}
                     d["profiles"][n] = base
                 d["settings"] = {**DEFAULT_SETTINGS, **{k: v for k, v in d.get("settings", {}).items() if k in DEFAULT_SETTINGS}}
                 d.setdefault("heat", {})
@@ -1155,7 +1158,7 @@ class Service:
         p = self.store.profile
         p["effect"] = eid
         if params is not None:
-            p["params"][eid] = params
+            p["params"][eid] = E.clean_params(eid, params)
         self.engine.configure(effect=eid, params=p["params"].get(eid, {}))
         self.call(self._sync_hook)
         self.call(self._update_tip)
@@ -1164,6 +1167,7 @@ class Service:
 
     def rpc_set_params(self, params):
         p = self.store.profile
+        params = E.clean_params(p["effect"], params)
         p["params"][p["effect"]] = params
         self.engine.configure(params=params)
         self._save_soon()

@@ -179,14 +179,14 @@ function buildPanel() {
     d.className = 'ctl';
     if (x.type === 'color') {
       d.classList.add('inline');
-      d.innerHTML = `<div class="lbl">${esc(x.label)}</div><button class="cbtn" data-picker><i style="background:${p[x.k]}"></i><span>${p[x.k].toUpperCase()}</span></button>`;
+      d.innerHTML = `<div class="lbl">${esc(x.label)}</div><button class="cbtn" data-picker><i style="background:${esc(p[x.k])}"></i><span>${esc(p[x.k].toUpperCase())}</span></button>`;
       const b = d.querySelector('.cbtn');
       b.onclick = () => Picker.open(b, p[x.k], col => { p[x.k] = col; b.querySelector('i').style.background = col; b.querySelector('span').textContent = col.toUpperCase(); pushParams({...p}); });
     } else if (x.type === 'palette') {
       d.innerHTML = `<div class="lbl">${esc(x.label)}<span class="v">${p[x.k].length} colour${p[x.k].length > 1 ? 's' : ''}</span></div><div class="pal"></div>`;
       const pal = d.querySelector('.pal');
       const draw = () => {
-        pal.innerHTML = p[x.k].map((col, i) => `<div class="sw" data-i="${i}" data-picker style="background:${col}">${p[x.k].length > x.min ? '<b data-del="' + i + '">×</b>' : ''}</div>`).join('') + (p[x.k].length < x.max ? '<div class="add" data-picker title="Add colour">+</div>' : '');
+        pal.innerHTML = p[x.k].map((col, i) => `<div class="sw" data-i="${i}" data-picker style="background:${esc(col)}">${p[x.k].length > x.min ? '<b data-del="' + i + '">×</b>' : ''}</div>`).join('') + (p[x.k].length < x.max ? '<div class="add" data-picker title="Add colour">+</div>' : '');
         d.querySelector('.lbl .v').textContent = `${p[x.k].length} colour${p[x.k].length > 1 ? 's' : ''}`;
       };
       draw();
@@ -404,7 +404,7 @@ async function readOnboard() {
 function drawDevice(d) {
   $('#devkv').innerHTML = [
     ['Status', d.connected ? '<span style="color:var(--accent)">● Connected</span>' : '<span style="color:var(--bad)">● Not found</span>'],
-    ['Firmware', d.firmware || '–'], ['Serial', `<span class="mono">${d.serial || '–'}</span>`], ['Connection', d.path],
+    ['Firmware', esc(d.firmware || '–')], ['Serial', `<span class="mono">${esc(d.serial || '–')}</span>`], ['Connection', esc(d.path)],
     ['Lighting zones', 'Backlight (RGB) · Gaming LED · Macro LED'],
     ['Commands sent', `<span class="mono" id="wcount">${d.writes.toLocaleString()}</span>`], ['Errors', d.errors],
   ].map(([k, v]) => `<div>${k}</div><div>${v}</div>`).join('');
